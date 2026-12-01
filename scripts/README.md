@@ -25,6 +25,13 @@ the missing `jq`/`curl`/`ping`/`awk` packages via `apt-get` on first run;
 `gnosis_vpn-ctl` itself still needs to be installed/built separately (it's the
 client's own binary, not an apt package).
 
+## `vm/vm-run.sh`
+
+Runs an ordered list of scripts inside a dynamic-vms VM (a Gnosis VPN client on a Proxmox host) once a readiness command
+succeeds, through the QEMU guest agent, and brings the exit codes, outputs and collected files back out. Needs ssh to
+the Proxmox host. `scripts/vm/test-vm-run.sh` tests it against a fake `ssh`, no host needed. See
+[`docs/vm-scenarios.md`](../docs/vm-scenarios.md).
+
 ## `vpn-smoke-test.sh`
 
 Validates connectivity on an already-connected tunnel: gateway ping/loss, path
