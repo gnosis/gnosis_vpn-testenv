@@ -58,6 +58,24 @@ scripts/vm/vm-run.sh --host root@100.64.0.20 --vmid 100 \
 Exit codes: 0 all steps passed, 1 a step failed or timed out, 2 usage, 3 the VM never got ready, 4 collect failed,
 5 transport error. `--out` must be empty or absent, so a run never mixes with an older one (the default is `./vm-run-<vmid>-<epoch>`).
 
+### On a plain KVM host
+
+Until `GvpnFleet` runs scenarios, the same runner drives a libvirt VM on a KVM host (for example a GCP VM with nested
+virtualization) with `--transport libvirt`. `--vmid` is then the domain name. The host needs `python3`, and the ssh user
+needs `sudo -n virsh`. The guest needs `qemu-guest-agent`.
+
+```
+scripts/vm/vm-run.sh --host gvpn-e2e-host-1 --transport libvirt --vmid gvpn-e2e-piz-palu-prod \
+  --ready-cmd 'gnosis_vpn-ctl -o json status | grep -q "\"running\""' --ready-timeout 900 \
+  --script scripts/vm/steps/e2e-tour.sh --timeout 10800 --collect /tmp/out --out ./results
+```
+
+`scripts/vm/steps/e2e-tour.sh` runs the e2e tour (`e2e/run.sh --client-mode host`) against the client installed in the
+VM. It reads `GATE_NETWORK`, `GATE_TESTENV_REF`, `GATE_PROFILE` and an optional `GATE_RUN_ID` from `/etc/gvpn-e2e/e2e.env`, which the
+VM's provisioning writes. The full run directory stays in the VM under `GATE_OUT_DIR`; only `verdict.json`, `report.md`,
+`summary.csv` and `meta.json` come back through `--collect /tmp/out`, which keeps it under the guest agent's size limit.
+It exits 0 on PASS, 1 on FAIL and 2 when the tour ends without a verdict.
+
 ## Tests
 
 `scripts/vm/test-vm-run.sh` runs the runner against a fake `ssh` that plays the Proxmox host, so it needs no host. It covers

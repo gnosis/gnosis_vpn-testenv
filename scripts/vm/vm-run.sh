@@ -4,10 +4,11 @@
 # given as file content. Everything goes through the QEMU guest agent on the Proxmox host: no network path into the
 # VM, so it works while the client's tunnel is up. This is the reference for what the fleet operator does with the
 # `scenario` of a GvpnFleet client (see docs/vm-scenarios.md); the operator uses the Proxmox API instead of ssh.
+# `--transport libvirt` drives a plain KVM host instead (virsh guest-exec); `--vmid` is then the domain name.
 #
 # Usage: vm-run.sh --host root@100.64.0.20 --vmid 100 --script a.sh [--script b.sh ...]
-#                  [--ready-cmd 'CMD'] [--ready-timeout 300] [--timeout 120] [--collect /dir/in/vm]
-#                  [--out ./results] [--keep-going]
+#                  [--transport proxmox|libvirt] [--ready-cmd 'CMD'] [--ready-timeout 300] [--timeout 120]
+#                  [--collect /dir/in/vm] [--out ./results] [--keep-going]
 # --out must not exist or must be empty (a run never mixes with an older one); the default is ./vm-run-<vmid>-<epoch>.
 # Results: <out>/step-<n>-<name>/{stdout,stderr,exitcode,seconds,ssh.err,result.json}, <out>/files/ (collected),
 #          <out>/ready.log, <out>/collect.err.
@@ -17,7 +18,7 @@
 #       | 4 collect failed | 5 transport error
 set -uo pipefail
 
-HOST="" VMID="" READY="" READY_TIMEOUT=300 TIMEOUT=120 COLLECT="" OUT="" KEEP_GOING=0
+HOST="" VMID="" TRANSPORT=proxmox READY="" READY_TIMEOUT=300 TIMEOUT=120 COLLECT="" OUT="" KEEP_GOING=0
 SCRIPTS=()
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -27,6 +28,10 @@ while [ $# -gt 0 ]; do
         ;;
     --vmid)
         VMID=$2
+        shift 2
+        ;;
+    --transport)
+        TRANSPORT=$2
         shift 2
         ;;
     --script)
@@ -69,7 +74,11 @@ usage() {
 }
 { [ -n "$HOST" ] && [ -n "$VMID" ] && [ "${#SCRIPTS[@]}" -gt 0 ]; } || usage "need --host, --vmid and at least one --script"
 for f in "${SCRIPTS[@]}"; do [ -f "$f" ] || usage "no such script: $f"; done
-[[ "$VMID" =~ ^[0-9]+$ ]] || usage "--vmid must be a number"
+case "$TRANSPORT" in
+proxmox) [[ "$VMID" =~ ^[0-9]+$ ]] || usage "--vmid must be a number" ;;
+libvirt) [[ "$VMID" =~ ^[A-Za-z0-9._-]+$ ]] || usage "--vmid must be a libvirt domain name" ;;
+*) usage "--transport must be proxmox or libvirt" ;;
+esac
 [[ "$TIMEOUT" =~ ^[0-9]+$ ]] && [[ "$READY_TIMEOUT" =~ ^[0-9]+$ ]] || usage "--timeout and --ready-timeout must be numbers"
 [ -n "$OUT" ] || OUT="./vm-run-$VMID-$(date +%s)"
 if [ -d "$OUT" ] && [ -n "$(ls -A "$OUT")" ]; then usage "--out $OUT is not empty: a run never mixes with an older one"; fi
@@ -100,15 +109,55 @@ ssh_host() {
 vm_exec() {
     local limit=$1
     shift
-    ssh_host $((limit + 40)) qm guest exec "$VMID" --pass-stdin 1 --timeout $((limit + 30)) -- \
-        timeout --kill-after=5 "$limit" "$@"
+    if [ "$TRANSPORT" = libvirt ]; then
+        ssh_host $((limit + 40)) python3 -c "$LIBVIRT_EXEC" "$VMID" $((limit + 30)) "$(base64 | tr -d '\n')" \
+            timeout --kill-after=5 "$limit" "$@"
+    else
+        ssh_host $((limit + 40)) qm guest exec "$VMID" --pass-stdin 1 --timeout $((limit + 30)) -- \
+            timeout --kill-after=5 "$limit" "$@"
+    fi
 }
+agent_ping() {
+    if [ "$TRANSPORT" = libvirt ]; then
+        ssh_host 20 sudo -n virsh -c qemu:///system qemu-agent-command "$VMID" '{"execute":"guest-ping"}'
+    else
+        ssh_host 20 qm agent "$VMID" ping
+    fi
+}
+# Runs on the KVM host: guest-exec, polled until the command exits, printed in the shape `qm guest exec` prints.
+# Args: DOMAIN WAIT_SECONDS STDIN_BASE64 CMD ARG...
+LIBVIRT_EXEC=$(
+    cat <<'PY'
+import base64, json, subprocess, sys, time
+dom, wait, stdin, argv = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4:]
+def agent(cmd):
+    r = subprocess.run(['sudo', '-n', 'virsh', '-c', 'qemu:///system', 'qemu-agent-command', dom, json.dumps(cmd)],
+                       check=True, capture_output=True, text=True)
+    return json.loads(r.stdout)['return']
+args = {'path': argv[0], 'arg': argv[1:], 'capture-output': True}
+if stdin:
+    args['input-data'] = stdin
+pid = agent({'execute': 'guest-exec', 'arguments': args})['pid']
+end = time.time() + wait
+while True:
+    s = agent({'execute': 'guest-exec-status', 'arguments': {'pid': pid}})
+    if s.get('exited') or time.time() > end:
+        break
+    time.sleep(1)
+text = lambda k: base64.b64decode(s.get(k, '')).decode(errors='replace')
+out = {'exited': 1 if s.get('exited') else 0, 'out-data': text('out-data'), 'err-data': text('err-data'),
+       'out-truncated': 1 if s.get('out-truncated') else 0}
+if 'exitcode' in s:
+    out['exitcode'] = s['exitcode']
+print(json.dumps(out))
+PY
+)
 field() { python3 -c "import json,sys; d=json.load(sys.stdin); v=d.get('$1',''); print(v if v!='' else '')"; }
 now() { date +%s; }
 
 # 1. the agent
 end=$(($(now) + READY_TIMEOUT))
-until ssh_host 20 qm agent "$VMID" ping >/dev/null 2>&1; do
+until agent_ping >/dev/null 2>&1; do
     if [ "$(now)" -ge "$end" ]; then
         echo "guest agent did not answer within ${READY_TIMEOUT}s" >"$OUT/ready.log"
         echo "VM $VMID: agent not ready" >&2
