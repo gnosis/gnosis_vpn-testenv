@@ -48,6 +48,7 @@ Usage: run.sh [options]
 Options:
   -d, --destination ID...   Destinations to test (default: see --exits)
       --exits best|all      Without -d: "best" (default) tests the one exit the app's Auto would pick,
+                            moving on to the next ranked one when it cannot connect (EXIT_FALLBACKS, default 2);
                             "all" tours every destination the client reports
       --client-mode MODE    container (default) | host | spawn
       --quick               Short profile: one speedtest pass, 20s down / 10s up, 2 crawl hops,
@@ -62,7 +63,7 @@ Options:
 Environment: CLIENT_CONTAINER, E2E_IMAGE, E2E_OUT_DIR, PING_TARGETS, SETTLE_SECS,
 CONNECT_TIMEOUT, NAV_TIMEOUT_MS, DOWNLOAD_SECS, UPLOAD_SECS, DWELL_MS, CRAWL_START,
 CRAWL_HOPS, YT_VIDEO_INDEX, DOWNLOAD_RUNS, DOWNLOAD_WINDOW_SECS, DOWNLOAD_SLEEP_SECS,
-DOWNLOAD_URL, DOWNLOAD_HTTP3 (auto|on|off), CURL_BIN, GATE_REQUIRED_SITES.
+DOWNLOAD_URL, DOWNLOAD_HTTP3 (auto|on|off), CURL_BIN, GATE_REQUIRED_SITES, EXIT_FALLBACKS.
 Host mode also reads GVPN_CTL, SOCKET_PATH, OBSCURA.
 EOF
 }
@@ -429,6 +430,7 @@ echo "== e2e run $TS -> $OUTDIR =="
 echo "== destinations: ${EXITS[*]} =="
 # What "best" chose from; kept so a run's exit choice can be checked afterwards.
 printf '%s\n' "$RANKED_EXITS" >"$OUTDIR/exit-ranking.json"
+echo '[]' >"$OUTDIR/connect-fallbacks.json"
 
 STARTED_OBSCURA=""
 cleanup() {
@@ -561,6 +563,24 @@ fatal_record() {
     jq -n --arg exit "$1" --arg err "$2" '{exit: $exit, fatal_error: $err}' >"$OUTDIR/$1.json"
 }
 
+# A user whose Auto pick does not connect tries the next exit; best mode does the same, keeping the miss on record.
+EXIT_FALLBACKS="${EXIT_FALLBACKS:-2}"
+FALLBACKS_USED=0
+exit_failed() { # exit_failed <exit> <reason>
+    local next
+    next="$(printf '%s' "$RANKED_EXITS" | jq -r '[.[].id] - $ARGS.positional | .[0] // empty' --args "${EXITS[@]}")"
+    if [ "$EXIT_SELECT" != best ] || [ "$FALLBACKS_USED" -ge "$EXIT_FALLBACKS" ] || [ -z "$next" ]; then
+        fatal_record "$1" "$2"
+        return
+    fi
+    echo "!! $1: $2 — falling back to $next"
+    jq --arg exit "$1" --arg err "$2" --arg next "$next" '. + [{exit: $exit, error: $err, fallback: $next}]' \
+        "$OUTDIR/connect-fallbacks.json" >"$OUTDIR/connect-fallbacks.json.new"
+    mv "$OUTDIR/connect-fallbacks.json.new" "$OUTDIR/connect-fallbacks.json"
+    EXITS+=("$next")
+    FALLBACKS_USED=$((FALLBACKS_USED + 1))
+}
+
 # run_download <exit> -> 100 MB pulls through the still-connected tunnel, <OUTDIR>/<exit>.download.csv
 run_download() {
     local exit_id="$1"
@@ -580,7 +600,11 @@ run_download() {
     fi 2>&1 | tee "$OUTDIR/$exit_id.download.log"
 }
 
-for EXIT_ID in "${EXITS[@]}"; do
+# By index: a fallback appends to EXITS while the loop runs.
+exit_idx=0
+while [ "$exit_idx" -lt ${#EXITS[@]} ]; do
+    EXIT_ID="${EXITS[$exit_idx]}"
+    exit_idx=$((exit_idx + 1))
     echo ""
     echo "======================================================================"
     echo "== DESTINATION $EXIT_ID  $(date -u +%H:%M:%SZ)"
@@ -613,7 +637,7 @@ for EXIT_ID in "${EXITS[@]}"; do
     routable) ;;
     *)
         echo "!! $EXIT_ID not connectable (state: $rh_state${rh_reason:+, reason: $rh_reason}) — skipping"
-        fatal_record "$EXIT_ID" "not connectable (state: $rh_state${rh_reason:+, reason: $rh_reason})"
+        exit_failed "$EXIT_ID" "not connectable (state: $rh_state${rh_reason:+, reason: $rh_reason})"
         continue
         ;;
     esac
@@ -621,12 +645,12 @@ for EXIT_ID in "${EXITS[@]}"; do
     echo "-- connect $EXIT_ID"
     if ! ctl connect "$EXIT_ID"; then
         echo "!! connect rejected"
-        fatal_record "$EXIT_ID" "connect rejected"
+        exit_failed "$EXIT_ID" "connect rejected"
         ensure_disconnected
         continue
     fi
     if ! wait_for is_connected_to "$CONNECT_TIMEOUT" "connect $EXIT_ID" "$EXIT_ID"; then
-        fatal_record "$EXIT_ID" "connect timeout"
+        exit_failed "$EXIT_ID" "connect timeout"
         ensure_disconnected
         continue
     fi

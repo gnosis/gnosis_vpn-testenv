@@ -3,13 +3,14 @@
 import { existsSync, readFileSync, writeFileSync, readdirSync } from "fs";
 
 const OUTDIR = process.env.OUTDIR || ".";
-// Only the per-exit records: the same directory also holds meta.json, verdict.json, exit-ranking.json and the <EXIT>.nerdstats.json snapshots, which would otherwise land as blank rows.
+// Only the per-exit records: the same directory also holds meta.json, verdict.json, exit-ranking.json, connect-fallbacks.json and the <EXIT>.nerdstats.json snapshots, which would otherwise land as blank rows.
 const files = readdirSync(OUTDIR).filter(
   (f) =>
     f.endsWith(".json") &&
     f !== "meta.json" &&
     f !== "verdict.json" &&
     f !== "exit-ranking.json" &&
+    f !== "connect-fallbacks.json" &&
     !f.endsWith(".nerdstats.json"),
 );
 const rows = [];
@@ -172,6 +173,10 @@ const meta = existsSync(`${OUTDIR}/meta.json`)
   ? JSON.parse(readFileSync(`${OUTDIR}/meta.json`, "utf8"))
   : {};
 const gate = meta.gate ?? {};
+// Exits that did not connect before run.sh fell back to the next one; they are not judged, only reported.
+const fallbacks = existsSync(`${OUTDIR}/connect-fallbacks.json`)
+  ? JSON.parse(readFileSync(`${OUTDIR}/connect-fallbacks.json`, "utf8"))
+  : [];
 
 writeFileSync(
   `${OUTDIR}/verdict.json`,
@@ -190,6 +195,7 @@ writeFileSync(
       quick: meta.quick ?? false,
       required_sites: GATE_REQUIRED_SITES,
       exits: verdicts,
+      fallbacks,
     },
     null,
     2,
@@ -232,6 +238,12 @@ const report = [
     return mdRow([r.exit, label, v.reasons.join("; ") || "-"]);
   }),
   "",
+  ...(fallbacks.length === 0 ? [] : [
+    "## Connect fallbacks",
+    "",
+    ...fallbacks.map((f) => `- \`${f.exit}\`: ${f.error}, moved on to \`${f.fallback}\``),
+    "",
+  ]),
   "## Measurements (informational)",
   "",
   mdRow(reportCols),

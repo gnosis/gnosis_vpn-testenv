@@ -44,6 +44,16 @@ aggregate() { OUTDIR="$OUT" node "$AGG"; }
     [ "$(jq -c '.exits | keys' "$OUT/verdict.json")" = '["Iowa"]' ]
 }
 
+@test "a connect fallback is reported, not judged" {
+    exit_record Seoul ok
+    echo '[{"exit":"Iowa","error":"connect timeout","fallback":"Seoul"}]' >"$OUT/connect-fallbacks.json"
+    run aggregate
+    [ "$status" -eq 0 ]
+    [ "$(jq -c '.exits | keys' "$OUT/verdict.json")" = '["Seoul"]' ]
+    [ "$(jq -r '.fallbacks[0].exit' "$OUT/verdict.json")" = "Iowa" ]
+    grep -q 'Iowa`: connect timeout, moved on to `Seoul' "$OUT/report.md"
+}
+
 @test "one required site failing on one exit fails the gate" {
     exit_record Iowa ok
     exit_record Seoul ok timeout
