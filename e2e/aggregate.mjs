@@ -3,12 +3,13 @@
 import { existsSync, readFileSync, writeFileSync, readdirSync } from "fs";
 
 const OUTDIR = process.env.OUTDIR || ".";
-// Only the per-exit records: the same directory also holds meta.json, verdict.json and the <EXIT>.nerdstats.json snapshots, which would otherwise land as blank rows.
+// Only the per-exit records: the same directory also holds meta.json, verdict.json, exit-ranking.json and the <EXIT>.nerdstats.json snapshots, which would otherwise land as blank rows.
 const files = readdirSync(OUTDIR).filter(
   (f) =>
     f.endsWith(".json") &&
     f !== "meta.json" &&
     f !== "verdict.json" &&
+    f !== "exit-ranking.json" &&
     !f.endsWith(".nerdstats.json"),
 );
 const rows = [];

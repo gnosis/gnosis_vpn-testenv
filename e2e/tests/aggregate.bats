@@ -36,6 +36,14 @@ aggregate() { OUTDIR="$OUT" node "$AGG"; }
     grep -q 'hoprd under test: `5.0.3-pr.287`' "$OUT/report.md"
 }
 
+@test "the exit ranking in the run dir is not an exit" {
+    exit_record Iowa ok
+    echo '[{"id":"Iowa","percent_of_best":100,"slots":null,"bars":4}]' >"$OUT/exit-ranking.json"
+    run aggregate
+    [ "$status" -eq 0 ]
+    [ "$(jq -c '.exits | keys' "$OUT/verdict.json")" = '["Iowa"]' ]
+}
+
 @test "one required site failing on one exit fails the gate" {
     exit_record Iowa ok
     exit_record Seoul ok timeout
