@@ -42,12 +42,17 @@ as_client git -C "$src" fetch --quiet origin "$GATE_TESTENV_REF" &&
 
 cd "$src"
 version=$(dpkg-query -W -f '${Version}' gnosisvpn 2>/dev/null || echo unknown)
+started=$(date +%s)
 rc=0
 as_client env GATE_NETWORK="$GATE_NETWORK" GVPN_IDENTITY="${GVPN_IDENTITY:-}" GATE_CLIENT_VERSION="$version" \
     GATE_HOPRD_VERSION="${GATE_HOPRD_VERSION:-}" PING_TARGETS="$PING_TARGETS" \
     WORKER_START_TRIES="${WORKER_START_TRIES:-120}" \
     nix develop --accept-flake-config -c e2e/run.sh --client-mode host "${profile[@]}" --out-dir "$out" 2>&1 |
     tee "$out/tour.log" || rc=$? # the agent returns output only at the end; tour.log can be followed live
+
+# The client's logs would otherwise stay in the guest; next to the run they reach the host share.
+journalctl -u gnosisvpn --since "@$started" --no-pager >"$out/gnosisvpn-journal.log" 2>&1 || true
+cp /var/log/gnosisvpn/gnosisvpn.log "$out/" 2>/dev/null || true
 
 run_dir=$(find "$out" -mindepth 1 -maxdepth 1 -type d -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2-)
 mkdir -p /tmp/out
