@@ -46,7 +46,8 @@ rc=0
 as_client env GATE_NETWORK="$GATE_NETWORK" GVPN_IDENTITY="${GVPN_IDENTITY:-}" GATE_CLIENT_VERSION="$version" \
     GATE_HOPRD_VERSION="${GATE_HOPRD_VERSION:-}" PING_TARGETS="$PING_TARGETS" \
     WORKER_START_TRIES="${WORKER_START_TRIES:-120}" \
-    nix develop --accept-flake-config -c e2e/run.sh --client-mode host "${profile[@]}" --out-dir "$out" || rc=$?
+    nix develop --accept-flake-config -c e2e/run.sh --client-mode host "${profile[@]}" --out-dir "$out" 2>&1 |
+    tee "$out/tour.log" || rc=$? # the agent returns output only at the end; tour.log can be followed live
 
 run_dir=$(find "$out" -mindepth 1 -maxdepth 1 -type d -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2-)
 mkdir -p /tmp/out
