@@ -14,7 +14,8 @@ through it.
 
 ```sh
 just up                              # bring the whole stack up
-just e2e                             # every destination the client reports
+just e2e                             # the one exit the app's Auto would pick
+just e2e --exits all                 # every destination the client reports
 just e2e --quick                     # short profile, a couple of minutes
 just e2e --destination node-<peer-id>
 just down
@@ -69,7 +70,12 @@ picks up `<identity>.safe` automatically and warns loudly if it is missing.
 **Destinations** are whatever `gnosis_vpn-ctl status` reports: those
 `E2E_CONFIG` defines plus, with a `version = 7` config, the exits the client
 discovers on-chain (the run waits up to `DEST_READY_TIMEOUT` for the first
-discovery). Add `--destination <id>` (repeatable) to narrow it.
+discovery). By default (`--exits best`) the run tests one of them: the exit the
+app's Auto picks (routable and graded, a free slot when measured, most bars from
+`percent_of_best`, then id). Concurrent clients converging on that exit is the
+load the run measures. `exit-ranking.json` in the run directory lists what it
+chose from. `--exits all` tours every destination; `--destination <id>`
+(repeatable) names them.
 
 `sudo` is required — `gnosis_vpn-root` creates the WireGuard interface and edits
 the routing table, exactly as `just system-tests` does. The suite keeps the sudo

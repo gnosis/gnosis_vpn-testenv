@@ -46,7 +46,9 @@ usage() {
 Usage: run.sh [options]
 
 Options:
-  -d, --destination ID...   Destinations to test (default: every destination the client reports)
+  -d, --destination ID...   Destinations to test (default: see --exits)
+      --exits best|all      Without -d: "best" (default) tests the one exit the app's Auto would pick,
+                            "all" tours every destination the client reports
       --client-mode MODE    container (default) | host | spawn
       --quick               Short profile: one speedtest pass, 20s down / 10s up, 2 crawl hops,
                             one 100 MB download in a 300s window
@@ -66,6 +68,7 @@ EOF
 }
 
 EXITS=()
+EXIT_SELECT="${EXIT_SELECT:-best}"
 while [ $# -gt 0 ]; do
     case "$1" in
     -d | --destination)
@@ -77,6 +80,10 @@ while [ $# -gt 0 ]; do
         ;;
     --client-mode)
         CLIENT_MODE="$2"
+        shift 2
+        ;;
+    --exits)
+        EXIT_SELECT="$2"
         shift 2
         ;;
     --out-dir)
@@ -114,6 +121,14 @@ while [ $# -gt 0 ]; do
         ;;
     esac
 done
+
+case "$EXIT_SELECT" in
+best | all) ;;
+*)
+    echo "--exits must be 'best' or 'all'" >&2
+    exit 2
+    ;;
+esac
 
 case "$CLIENT_MODE" in
 container | host | spawn) ;;
@@ -190,6 +205,24 @@ is_disconnected() {
 is_running() { ctl_json status | jq -e '.data.run_mode.type == "running"' >/dev/null 2>&1; }
 
 has_destinations() { ctl_json status | jq -e '.data.destinations | length > 0' >/dev/null 2>&1; }
+
+# Exits ranked as the app's Auto ranks them (gnosis_vpn-app src/utils/destinations.ts sortByGrade): routable and
+# graded, a free slot when measured, most bars (percent_of_best cut at 90/60/25), then id (the app: display name).
+# Concurrent clients all landing on the same "best" exit is the load this test measures.
+ranked_exits() {
+    ctl_json status | jq -c '
+        [.data.destinations[]
+         | select(.route_health.state.type == "routable" and .route_health.percent_of_best != null)
+         | (.route_health.quick_probe
+            | if . == null then null elif .type == "checked" then . elif .type == "checking" then .last else null end
+           ) as $check
+         | select($check == null or $check.load.slots.available > 0)
+         | .route_health.percent_of_best as $p
+         | {id: .destination.id, percent_of_best: $p, slots: $check.load.slots,
+            bars: (if $p >= 90 then 4 elif $p >= 60 then 3 elif $p >= 25 then 2 else 1 end)}]
+        | sort_by(-.bars, .id)'
+}
+has_best_exit() { ranked_exits | jq -e 'length > 0' >/dev/null 2>&1; }
 
 wait_for() { # wait_for <fn> <timeout_s> <label> [<arg>]
     local fn="$1" to="$2" label="$3" arg="${4:-}" i=0
@@ -362,13 +395,22 @@ if ctl_json status | jq -e '.data.run_mode.type == "not_running"' >/dev/null; th
     done
 fi
 
+RANKED_EXITS="[]"
+[ ${#EXITS[@]} -gt 0 ] && EXIT_SELECT=given
 if [ ${#EXITS[@]} -eq 0 ]; then
     # A v7 config may list no exits; the node discovers them on-chain once running, in one snapshot.
     wait_for has_destinations "$DEST_READY_TIMEOUT" "exit discovery" || true
-    # not mapfile: macOS ships bash 3.2
-    while IFS= read -r dest_id; do
-        [ -n "$dest_id" ] && EXITS+=("$dest_id")
-    done < <(ctl_json status | jq -r '.data.destinations[].destination.id')
+    if [ "$EXIT_SELECT" = best ]; then
+        wait_for has_best_exit "$DEST_READY_TIMEOUT" "a routable, graded exit" || true
+        RANKED_EXITS="$(ranked_exits || echo '[]')"
+        best="$(printf '%s' "$RANKED_EXITS" | jq -r '.[0].id // empty')"
+        [ -n "$best" ] && EXITS+=("$best")
+    else
+        # not mapfile: macOS ships bash 3.2
+        while IFS= read -r dest_id; do
+            [ -n "$dest_id" ] && EXITS+=("$dest_id")
+        done < <(ctl_json status | jq -r '.data.destinations[].destination.id')
+    fi
 fi
 if [ ${#EXITS[@]} -eq 0 ]; then
     echo "no destinations configured on the client" >&2
@@ -385,6 +427,8 @@ OUTDIR="$E2E_OUT_DIR/$TS"
 mkdir -p "$OUTDIR"
 echo "== e2e run $TS -> $OUTDIR =="
 echo "== destinations: ${EXITS[*]} =="
+# What "best" chose from; kept so a run's exit choice can be checked afterwards.
+printf '%s\n' "$RANKED_EXITS" >"$OUTDIR/exit-ranking.json"
 
 STARTED_OBSCURA=""
 cleanup() {
@@ -433,6 +477,7 @@ jq -n \
         echo "${EXITS[*]}"
     )" \
     --arg client_mode "$CLIENT_MODE" \
+    --arg exit_select "$EXIT_SELECT" \
     --arg testenv_commit "$(repo_commit "$HERE/..")" \
     --arg client_commit "${GATE_CLIENT_COMMIT:-$(repo_commit "${GVPN_CLIENT_DIR:-$HERE/../../gnosis_vpn-client}")}" \
     --arg server_commit "$(repo_commit "${GVPN_SERVER_DIR:-$HERE/../../gnosis_vpn-server}")" \
@@ -453,7 +498,7 @@ jq -n \
     --arg machine "$(uname -sm)" \
     --arg disconnected_baseline_trace "$BASELINE_TRACE" \
     '{
-       run_ts: $run_ts, exits: $exits, client_mode: $client_mode, quick: ($quick == "1"),
+       run_ts: $run_ts, exits: $exits, exit_select: $exit_select, client_mode: $client_mode, quick: ($quick == "1"),
        browser: ($browser == "1"),
        gate: { network: $network, identity: $identity, hoprd_version: $hoprd_version,
                client_version: $client_version },
