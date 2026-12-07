@@ -53,6 +53,7 @@ as_client env GATE_NETWORK="$GATE_NETWORK" GVPN_IDENTITY="${GVPN_IDENTITY:-}" GA
 # The client's logs would otherwise stay in the guest; next to the run they reach the host share.
 journalctl -u gnosisvpn --since "@$started" --no-pager >"$out/gnosisvpn-journal.log" 2>&1 || true
 cp /var/log/gnosisvpn/gnosisvpn.log "$out/" 2>/dev/null || true
+cp "$client_home"/.local/state/gnosisvpn/worker.log* "$out/" 2>/dev/null || true
 
 run_dir=$(find "$out" -mindepth 1 -maxdepth 1 -type d -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2-)
 mkdir -p /tmp/out
