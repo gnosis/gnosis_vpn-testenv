@@ -66,7 +66,7 @@ needs `sudo -n virsh`. The guest needs `qemu-guest-agent`.
 
 ```
 scripts/vm/vm-run.sh --host gvpn-e2e-host-1 --transport libvirt --vmid gvpn-e2e-piz-palu-prod \
-  --ready-cmd 'gnosis_vpn-ctl -o json status | grep -q "\"running\""' --ready-timeout 900 \
+  --ready-cmd 'gnosis_vpn-ctl -o json status | jq -e ".type == \"status\""' --ready-timeout 900 \
   --script scripts/vm/steps/e2e-tour.sh --timeout 10800 --collect /tmp/out --out ./results
 ```
 
@@ -74,7 +74,8 @@ scripts/vm/vm-run.sh --host gvpn-e2e-host-1 --transport libvirt --vmid gvpn-e2e-
 VM. It reads `GATE_NETWORK`, `GATE_TESTENV_REF`, `GATE_PROFILE` and an optional `GATE_RUN_ID` from `/etc/gvpn-e2e/e2e.env`, which the
 VM's provisioning writes. The full run directory stays in the VM under `GATE_OUT_DIR`; only `verdict.json`, `report.md`,
 `summary.csv` and `meta.json` come back through `--collect /tmp/out`, which keeps it under the guest agent's size limit.
-It exits 0 on PASS, 1 on FAIL and 2 when the tour ends without a verdict.
+It exits 0 on PASS, 1 on FAIL and 2 when the tour ends without a verdict. The tour runs as the user that owns the
+client's worker (`GATE_CLIENT_USER`, default `gvpn`): root may drive the worker but not start it.
 
 ## Tests
 
