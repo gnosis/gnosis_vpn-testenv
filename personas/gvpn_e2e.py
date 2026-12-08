@@ -87,10 +87,11 @@ def run(spec_path, personas, *, gvpn_e2e_run, results, dry_run):
         cmd = command(spec, g, gvpn_e2e_run, results)
         print(" ".join(cmd), flush=True)
         if not dry_run:
-            procs.append(subprocess.Popen(cmd, stdout=open(results / f"group-{i}-{g['persona']}.log", "w"),
-                                          stderr=subprocess.STDOUT))
+            log = results / f"group-{i}-{g['persona']}.log"
+            procs.append((log, subprocess.Popen(cmd, stdout=open(log, "w"), stderr=subprocess.STDOUT)))
     if dry_run:
         return 0
-    for p in procs:
-        p.wait()
+    for log, p in procs:
+        last = (log.read_text().strip().splitlines() or [""])[-1] if p.wait() else ""
+        print(f"{log.name}: gvpn-e2e-run exit {p.returncode} {last}", flush=True)
     return collect(results, spec)
