@@ -20,7 +20,8 @@ Output (`--out`, default `persona-runs/<persona>-<ts>`):
 - `report.md`: verdict and reasons, then per action n / ok / not ok, duration
   p50/p95, Mbps p50/p5, page load p50/p95; per exit connects and Mbps; every
   event that was not ok.
-- `results.csv`: one row per event (`ts, client, persona, network,
+- `results.csv`: one row per event
+  (`ts, client, persona, network,
   client_version, exit, action, outcome, detail, secs, mbps, load_ms, note,
   error`).
 - `events.jsonl`: the same events with every metric (the source of both).
