@@ -192,3 +192,35 @@ def test_spread_starts_client_i_at_rank_i(fake_client, tmp_path, monkeypatch):
     events = runtime.Events(tmp_path / "events.jsonl")
     cfg = {"connect_timeout_s": 0, "dest_ready_timeout_s": 0}
     assert runtime.connect_auto(events, "spread:4", cfg) == "b"
+
+
+def test_a_dead_browser_is_restarted_and_not_judged(fake_client, tmp_path, monkeypatch):
+    class Proc:
+        def __init__(self, rc):
+            self.returncode = rc
+
+        def poll(self):
+            return self.returncode
+
+        def terminate(self):
+            pass
+
+    started = [Proc(-6), Proc(None)]
+    monkeypatch.setattr(runtime, "start_obscura", lambda out, port: started.pop(0))
+    monkeypatch.setitem(actions.ACTIONS, "browse", lambda ctx: ("ok", {}))
+    cfg = {"actions": {"browse": 1}, "think": ["0s", "0s"], "session": ["1h", "1h"], "settle_s": 0,
+           "connect_timeout_s": 0, "dest_ready_timeout_s": 0}
+    label = runtime.run("browser", cfg, duration=0.3, seed=1, exit_policy="auto", out=tmp_path / "o", network="t")
+    events = report.read_events(tmp_path / "o" / "events.jsonl")
+    assert [e["action"] for e in events].count("browser_restart") == 1 and not started
+    assert label == "PASS"
+
+
+def test_an_interrupted_run_still_writes_an_inconclusive_verdict(fake_client, tmp_path, monkeypatch):
+    def interrupted(ctx):
+        raise KeyboardInterrupt
+
+    monkeypatch.setitem(actions.ACTIONS, "tour", interrupted)
+    cfg = {"sequence": ["tour"], "settle_s": 0, "connect_timeout_s": 0, "dest_ready_timeout_s": 0}
+    label = runtime.run("basic", cfg, duration=None, seed=1, exit_policy="auto", out=tmp_path / "o", network="t")
+    assert label == "INCONCLUSIVE" and (tmp_path / "o" / "report.md").exists()
