@@ -1,0 +1,17 @@
+# 30 browsers, 10 downloaders, 10 basic tours spread over the ranked exits; 60 min, a downloader's full action set.
+network  = "piz-palu-prod"
+duration = "60m"
+seed     = 5010
+
+[[group]]
+persona = "browser"
+count   = 30
+
+[[group]]
+persona = "downloader"
+count   = 10
+
+[[group]]
+persona     = "basic"
+count       = 10
+exit_policy = "spread"

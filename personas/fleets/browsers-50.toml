@@ -1,0 +1,8 @@
+# 50 browsers on the app's Auto exit, 30 min: load on the exits Auto ranks first.
+network  = "piz-palu-prod"
+duration = "30m"
+seed     = 50
+
+[[group]]
+persona = "browser"
+count   = 50
