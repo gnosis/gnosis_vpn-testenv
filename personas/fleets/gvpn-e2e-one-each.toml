@@ -1,0 +1,14 @@
+# One VM per persona, 20 min (basic runs its quick tour once): three gvpn-e2e runs side by side.
+network     = "piz-palu-prod"
+duration    = "20m"
+seed        = 2
+testenv_ref = "em/personas-proxmox"
+
+[[group]]
+persona = "basic-quick"
+
+[[group]]
+persona = "browser"
+
+[[group]]
+persona = "downloader"

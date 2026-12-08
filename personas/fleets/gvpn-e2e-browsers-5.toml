@@ -1,0 +1,9 @@
+# 5 browsers on the app's Auto exit, 20 min, on the gitops gvpn-e2e workflow (its pool has 5 identities).
+network     = "piz-palu-prod"
+duration    = "20m"
+seed        = 1
+testenv_ref = "em/personas-proxmox"
+
+[[group]]
+persona = "browser"
+count   = 5

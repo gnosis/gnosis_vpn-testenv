@@ -36,4 +36,20 @@ The client is driven through `gnosis_vpn-ctl -o json` (`GVPN_CTL` overrides the
 command); the detector reads `wg0_gnosisvpn`'s rx counter (`WG_IFACE`). The
 machine's whole traffic goes through the tunnel while a persona runs.
 
+On the gitops gvpn-e2e workflow (Proxmox DynamicVMs; runner access and VPN
+needed, see gitops `docs/dynamic-vms/gvpn-e2e-guide.md`), a fleet spec runs as
+one `gvpn-e2e-run` per group, in parallel:
+
+```sh
+python3 -m personas gvpn-e2e personas/fleets/gvpn-e2e-one-each.toml   # --dry-run prints the calls
+python3 -m personas collect fleet-runs/gvpn-e2e-<ts> personas/fleets/gvpn-e2e-one-each.toml   # redo the report
+```
+
+Each VM runs `scripts/gvpn-e2e/persona-run.sh`: it puts the claimed identity in
+the client's layout, starts the client as `gvpn`, clones `testenv_ref` (pushed)
+and runs the persona; it prints the results at the end of its stdout, which the
+workflow stores. The results dir gets `fleet-report.md`, `fleet.csv`,
+`fleet-verdict.json` and per VM `<workflow>/vm-<i>/` with the persona's files.
+Every VM of a group runs the same persona; the seed differs by host name.
+
 `just test-scripts` runs the offline tests (`personas/tests`, a fake ctl).

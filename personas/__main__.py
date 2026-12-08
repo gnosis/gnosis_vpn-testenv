@@ -1,4 +1,6 @@
 """python3 -m personas run <persona> [--duration 45m] [--seed N] [--exit-policy auto|spread:<i>|<exit id>] [--out DIR]
+python3 -m personas gvpn-e2e <spec.toml> [--results DIR] [--dry-run]   (gitops gvpn-e2e workflow, Proxmox)
+python3 -m personas collect <results dir> <spec.toml>
 Exit: 0 PASS, 1 FAIL, 2 usage, 3 INCONCLUSIVE."""
 import argparse
 import os
@@ -8,7 +10,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import runtime
+from . import gvpn_e2e, runtime
 
 HERE = Path(__file__).resolve().parent
 
@@ -28,9 +30,25 @@ def main():
     r.add_argument("--out", type=Path)
     r.add_argument("--network", default=os.environ.get("GVPN_NETWORK", ""))
     r.add_argument("--personas", type=Path, default=HERE / "personas.toml")
+    g = sub.add_parser("gvpn-e2e", help="run a fleet spec on the gitops gvpn-e2e workflow (Proxmox), one gvpn-e2e-run per group")
+    g.add_argument("spec", type=Path)
+    g.add_argument("--gvpn-e2e-run", default=str(HERE.parent.parent / "gitops/scripts/gvpn-e2e-run"),
+                   help="the gitops client script (default: a gitops checkout next to this one)")
+    g.add_argument("--results", type=Path, help="default fleet-runs/gvpn-e2e-<ts>")
+    g.add_argument("--dry-run", action="store_true", help="print the gvpn-e2e-run calls, start nothing")
+    c = sub.add_parser("collect", help="fleet report from a gvpn-e2e results dir (after a run, or to redo it)")
+    c.add_argument("results", type=Path)
+    c.add_argument("spec", type=Path)
+    for p in (g, c):
+        p.add_argument("--personas", type=Path, default=HERE / "personas.toml")
     a = ap.parse_args()
 
     personas = runtime.load_personas(a.personas)
+    if a.cmd == "gvpn-e2e":
+        results = a.results or Path("fleet-runs") / f"gvpn-e2e-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}"
+        return gvpn_e2e.run(a.spec, personas, gvpn_e2e_run=a.gvpn_e2e_run, results=results, dry_run=a.dry_run)
+    if a.cmd == "collect":
+        return gvpn_e2e.collect(a.results, gvpn_e2e.load_spec(a.spec, personas))
     if a.persona not in personas:
         ap.error(f"unknown persona {a.persona}; known: {', '.join(personas)}")
     seed = a.seed if a.seed is not None else random.randrange(2**31)

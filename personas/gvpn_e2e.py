@@ -1,0 +1,96 @@
+"""Fleet on the gitops gvpn-e2e workflow (Proxmox DynamicVMs): one `gvpn-e2e-run` per spec group, all in parallel, then the
+fleet report from what each VM printed (scripts/gvpn-e2e/persona-run.sh)."""
+import base64
+import io
+import json
+import math
+import subprocess
+import tarfile
+import tomllib
+from pathlib import Path
+
+from . import report
+from .runtime import seconds
+
+REPO = Path(__file__).resolve().parent.parent
+STEP = REPO / "scripts/gvpn-e2e/persona-run.sh"
+BLOKLI = {"piz-palu-prod": "https://blokli.piz-palu.gnosisvpn.io"}
+BEGIN, END = "==PERSONA-RESULTS-BEGIN==", "==PERSONA-RESULTS-END=="
+
+
+def load_spec(path, personas):
+    with open(path, "rb") as f:
+        spec = tomllib.load(f)
+    if not spec.get("group"):
+        raise ValueError("the spec has no [[group]]")
+    for g in spec["group"]:
+        if g.get("persona") not in personas:
+            raise ValueError(f"unknown persona {g.get('persona')!r}; known: {', '.join(personas)}")
+    return spec
+
+
+def command(spec, g, gvpn_e2e_run, results):
+    """The gvpn-e2e-run call of one group: every VM of the group runs the same persona with the same env."""
+    net = spec["network"]
+    duration = g.get("duration", spec.get("duration"))
+    env = {"GNOSISVPN_NETWORK": net, "GNOSISVPN_HOPR_BLOKLI_URL": spec.get("blokli_url", BLOKLI.get(net, "")),
+           "PERSONA": g["persona"], "PERSONA_DURATION": duration or "", "PERSONA_SEED": spec.get("seed", ""),
+           "PERSONA_EXIT_POLICY": g.get("exit_policy", spec.get("exit_policy", "auto")),
+           "TESTENV_REF": spec.get("testenv_ref", "main")}
+    run_s = int(seconds(duration)) + 3600 if duration else 10800  # nix and the testenv shell come first
+    cmd = [gvpn_e2e_run, "--run", str(STEP), "--clients", str(g.get("count", 1)),
+           "--client-env", ",".join(f"{k}={v}" for k, v in env.items() if v != ""),
+           "--phase-timeout", str(run_s), "--lifetime", f"{min(24, math.ceil(run_s / 3600) + 1)}h",
+           "--timeout", str(run_s + 3600), "--results", str(results)]
+    if spec.get("client_version"):
+        cmd += ["--client-version", spec["client_version"]]
+    return cmd
+
+
+def results_of(run_out):
+    """The persona's files from a VM's run.out: {name: bytes}, empty when the run printed none."""
+    text = run_out.read_text(errors="replace") if run_out.exists() else ""
+    if BEGIN not in text or END not in text:
+        return {}
+    try:  # the agent cuts long output (summary.json out_truncated): a cut block is no results, not a crash
+        blob = base64.b64decode("".join(text.split(BEGIN, 1)[1].split(END, 1)[0].split()))
+        with tarfile.open(fileobj=io.BytesIO(blob)) as tar:
+            return {m.name.lstrip("./"): tar.extractfile(m).read() for m in tar.getmembers() if m.isfile()}
+    except (ValueError, tarfile.TarError, EOFError):
+        return {}
+
+
+def collect(results, spec):
+    """Every <results>/<workflow>/vm-<i>/results/run.out: the persona files next to it, then the fleet report."""
+    clients = []
+    for run_out in sorted(results.glob("*/vm-*/results/run.out")):
+        files = results_of(run_out)
+        vm = run_out.parent.parent
+        for name, data in files.items():
+            (vm / name).write_bytes(data)
+        summary = run_out.parent / "summary.json"
+        rc = json.loads(summary.read_text())["phases"].get("run", {}).get("exit") if summary.exists() else None
+        v = json.loads(files["verdict.json"]) if "verdict.json" in files else None
+        events = [json.loads(line) for line in files.get("events.jsonl", b"").decode().splitlines() if line.strip()]
+        clients.append({"guest": f"{vm.parent.name}/{vm.name}", "persona": (v or {}).get("persona", "?"),
+                        "seed": (v or {}).get("seed"), "rc": rc, "verdict": v, "events": events})
+    label = report.write_fleet(results, spec, clients)
+    print(f"fleet {label}: {results}/fleet-report.md ({len(clients)} VMs)", flush=True)
+    return {"PASS": 0, "FAIL": 1}.get(label, 3)
+
+
+def run(spec_path, personas, *, gvpn_e2e_run, results, dry_run):
+    spec = load_spec(spec_path, personas)
+    results.mkdir(parents=True, exist_ok=True)
+    procs = []
+    for i, g in enumerate(spec["group"]):
+        cmd = command(spec, g, gvpn_e2e_run, results)
+        print(" ".join(cmd), flush=True)
+        if not dry_run:
+            procs.append(subprocess.Popen(cmd, stdout=open(results / f"group-{i}-{g['persona']}.log", "w"),
+                                          stderr=subprocess.STDOUT))
+    if dry_run:
+        return 0
+    for p in procs:
+        p.wait()
+    return collect(results, spec)

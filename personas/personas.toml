@@ -10,6 +10,12 @@
 sequence = ["tour"]
 fail = { action_fail_rate = 0.0 }
 
+[basic-quick]
+# the release gate's quick profile: one speedtest, short down/upload, 2 crawl hops, one 100 MB pull
+sequence = ["tour"]
+quick = true
+fail = { action_fail_rate = 0.0 }
+
 [browser]
 actions = { browse = 6, crawl = 3 }
 sites = ["youtube-home", "youtube-watch", "cnn-home", "cnn-world", "wikipedia", "bbc", "github", "reddit", "amazon"]
