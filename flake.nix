@@ -59,6 +59,8 @@
                 nodejs
                 gettext
                 jq
+                # HTTP/3 for the 100 MB pulls in e2e/download.sh
+                curl
                 just
                 (python3.withPackages (ps: [ ps.pytest ]))
                 bats
