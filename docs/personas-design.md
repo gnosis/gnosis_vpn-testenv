@@ -95,8 +95,13 @@ peers, stalls. Fail: no progress for `stall_s`, checksum mismatch.
 - Detector (thread beside the loop, polls `ctl status` and wg rx every 2 s):
   Connected left without our disconnect; rx stalled > 60 s while an action
   sends; connect timeout. `PreparingSafe`, funding, exit missing → `infra`.
-- Persona verdict: events against its `fail` thresholds. Fleet verdict: PASS
-  when every client passes; any `infra` makes it INCONCLUSIVE, not FAIL.
+- Persona verdict: events against its `fail` thresholds. Fleet verdict: FAIL
+  when a client fails, PASS when every client passes, else INCONCLUSIVE (infra,
+  or a guest that left no verdict).
+- Results per persona run: `report.md` (per action n / ok / duration and Mbps
+  percentiles / page load; per exit; every event not ok), `results.csv` (one row
+  per event), next to `events.jsonl` and `verdict.json`. A fleet run writes the
+  same over all clients: `fleet-report.md`, `fleet.csv`, `fleet-verdict.json`.
 
 ## Fleet spec: "5 browsers, 2 downloaders, 3 basic"
 
@@ -105,7 +110,6 @@ network        = "piz-palu-prod"
 duration       = "45m"          # omit: always-on (#44 systemd)
 seed           = 1207           # client i gets hash(seed, i): any failure replays
 exit_policy    = "auto"         # auto: the app's pick (pile-up is real) | spread: round-robin over ranked | <exit id>
-client_version = "1.3.1"
 
 [[group]]
 persona = "browser"
@@ -121,12 +125,16 @@ count       = 3
 exit_policy = "spread"
 ```
 
-`fleet run spec.toml --host gvpn-e2e-host-1`: refuses when the spec needs more
-clients than guests; maps client i to a guest in a fixed order; runs
-`scripts/vm/steps/persona.sh` per guest with `PERSONA`, `SEED`, `DURATION`,
-`EXIT_POLICY`; collects `events.jsonl` and the persona verdicts; writes the
-fleet report (the 10-client HTML report, generalised). Lives in testenv; host
-and pool are arguments.
+`python3 -m personas fleet spec.toml --host H --guests a,b,c` (specs in
+`personas/fleets/`): refuses when the spec needs more clients than guests; maps
+client i to guest i; runs `scripts/vm/steps/persona.sh` per guest through
+`vm-run.sh` with `PERSONA`, `PERSONA_SEED`, `PERSONA_DURATION`,
+`PERSONA_EXIT_POLICY`; collects the persona results and writes the fleet report.
+The client version is whatever the guests run; the report records it. By default
+the step ships this checkout's `personas/` and harness into the guest over its
+`--testenv-ref` checkout, so a branch runs before it is pushed (`--no-ship`
+turns that off). Host and guests are arguments; gvpn-e2e's `04-run-fleet.sh`
+passes its IAP ssh and VM names.
 
 ## Torrent caveats
 

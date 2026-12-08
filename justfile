@@ -445,6 +445,10 @@ test-scripts:
 persona *args:
     python3 -m personas run {{ args }}
 
+# run a fleet spec, one persona per guest through scripts/vm/vm-run.sh, e.g. just fleet personas/fleets/one-each.toml --host h --guests a,b,c
+fleet *args:
+    python3 -m personas fleet {{ args }}
+
 # ─── Metrics ─────────────────────────────────────────────────────────────────
 
 # Start otelcol (OTLP HTTP on 127.0.0.1:4318) and VictoriaMetrics (PromQL UI on :8428)

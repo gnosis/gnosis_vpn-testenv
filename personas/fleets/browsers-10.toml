@@ -1,0 +1,8 @@
+# 10 browsers on the app's Auto exit, 20 min.
+network  = "piz-palu-prod"
+duration = "20m"
+seed     = 1
+
+[[group]]
+persona = "browser"
+count   = 10

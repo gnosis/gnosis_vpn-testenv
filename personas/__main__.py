@@ -1,4 +1,5 @@
 """python3 -m personas run <persona> [--duration 45m] [--seed N] [--exit-policy auto|spread:<i>|<exit id>] [--out DIR]
+python3 -m personas fleet <spec.toml> --host H --guests a,b,c [--testenv-ref REF] [--dry-run]
 Exit: 0 PASS, 1 FAIL, 2 usage, 3 INCONCLUSIVE."""
 import argparse
 import os
@@ -8,7 +9,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import runtime
+from . import fleet, runtime
 
 HERE = Path(__file__).resolve().parent
 
@@ -27,10 +28,23 @@ def main():
     r.add_argument("--exit-policy", default="auto", help="auto (the app's pick), spread:<i> (rank i, round-robin) or an exit id")
     r.add_argument("--out", type=Path)
     r.add_argument("--network", default=os.environ.get("GVPN_NETWORK", ""))
-    r.add_argument("--personas", type=Path, default=HERE / "personas.toml")
+    f = sub.add_parser("fleet", help="run a fleet spec: one persona per guest, from this host")
+    f.add_argument("spec", type=Path)
+    f.add_argument("--host", required=True, help="the KVM/Proxmox host, as ssh reaches it")
+    f.add_argument("--guests", required=True, help="comma list of domain names (libvirt) or vmids, in order")
+    f.add_argument("--transport", default="libvirt")
+    f.add_argument("--out", type=Path)
+    f.add_argument("--testenv-ref", help="what the guests check out (default: their e2e.env)")
+    f.add_argument("--no-ship", action="store_true", help="run the ref's personas, not this checkout's")
+    f.add_argument("--dry-run", action="store_true", help="write the step scripts, start nothing")
+    for p in (r, f):
+        p.add_argument("--personas", type=Path, default=HERE / "personas.toml")
     a = ap.parse_args()
 
     personas = runtime.load_personas(a.personas)
+    if a.cmd == "fleet":
+        return fleet.run(a.spec, personas, host=a.host, guests=a.guests.split(","), transport=a.transport,
+                         out=a.out, ref=a.testenv_ref, ship=not a.no_ship, dry_run=a.dry_run)
     if a.persona not in personas:
         ap.error(f"unknown persona {a.persona}; known: {', '.join(personas)}")
     seed = a.seed if a.seed is not None else random.randrange(2**31)

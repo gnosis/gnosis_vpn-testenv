@@ -1,0 +1,17 @@
+# The issue #44 mix: 5 browsers, 2 downloaders, 3 basic tours spread over the ranked exits; 45 min.
+network  = "piz-palu-prod"
+duration = "45m"
+seed     = 1207
+
+[[group]]
+persona = "browser"
+count   = 5
+
+[[group]]
+persona = "downloader"
+count   = 2
+
+[[group]]
+persona     = "basic"
+count       = 3
+exit_policy = "spread"

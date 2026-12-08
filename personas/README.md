@@ -20,7 +20,8 @@ Output (`--out`, default `persona-runs/<persona>-<ts>`):
 - `report.md`: verdict and reasons, then per action n / ok / not ok, duration
   p50/p95, Mbps p50/p5, page load p50/p95; per exit connects and Mbps; every
   event that was not ok.
-- `results.csv`: one row per event (`ts, client, persona, network,
+- `results.csv`: one row per event
+  (`ts, client, persona, network,
   client_version, exit, action, outcome, detail, secs, mbps, load_ms, note,
   error`).
 - `events.jsonl`: the same events with every metric (the source of both).
@@ -34,5 +35,12 @@ exit id. `TORRENT_WORK_DIR` moves the 3.7 GiB download off the output dir.
 The client is driven through `gnosis_vpn-ctl -o json` (`GVPN_CTL` overrides the
 command); the detector reads `wg0_gnosisvpn`'s rx counter (`WG_IFACE`). The
 machine's whole traffic goes through the tunnel while a persona runs.
+
+A fleet (`personas/fleets/*.toml`, groups of persona x count) runs from a host
+that reaches the guests' KVM host:
+`just fleet personas/fleets/one-each.toml
+--host user@kvm-host --guests vm-a,vm-b,vm-c`.
+Output in `fleet-runs/<network>-<ts>/`: `fleet-report.md`, `fleet.csv`,
+`fleet-verdict.json`, and per guest the vm-run dir with that persona's results.
 
 `just test-scripts` runs the offline tests (`personas/tests`, a fake ctl).

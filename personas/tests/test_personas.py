@@ -224,3 +224,25 @@ def test_an_interrupted_run_still_writes_an_inconclusive_verdict(fake_client, tm
     cfg = {"sequence": ["tour"], "settle_s": 0, "connect_timeout_s": 0, "dest_ready_timeout_s": 0}
     label = runtime.run("basic", cfg, duration=None, seed=1, exit_policy="auto", out=tmp_path / "o", network="t")
     assert label == "INCONCLUSIVE" and (tmp_path / "o" / "report.md").exists()
+def test_a_fleet_spec_expands_to_seeded_clients(tmp_path):
+    from personas import fleet
+
+    personas = runtime.load_personas(HERE.parent / "personas.toml")
+    spec = fleet.load_spec(HERE.parent / "fleets" / "mix-5-2-3.toml", personas)
+    cs = fleet.clients(spec)
+    assert [c["persona"] for c in cs] == ["browser"] * 5 + ["downloader"] * 2 + ["basic"] * 3
+    assert [c["exit_policy"] for c in cs[-3:]] == ["spread:0", "spread:1", "spread:2"]
+    assert len({c["seed"] for c in cs}) == 10 and cs == fleet.clients(spec)
+    bad = tmp_path / "bad.toml"
+    bad.write_text('[[group]]\npersona = "nobody"\n')
+    with pytest.raises(ValueError):
+        fleet.load_spec(bad, personas)
+
+
+def test_the_step_script_carries_the_client_and_stays_small_enough_for_one_ssh_argument():
+    from personas import fleet
+
+    c = {"persona": "browser", "seed": 5, "exit_policy": "spread:1", "duration": "20m"}
+    s = fleet.step_script(c, "RUN", None, fleet.overlay())
+    assert s.startswith("#!/bin/bash\nexport PERSONA=browser\n") and "export PERSONA_EXIT_POLICY=spread:1\n" in s
+    assert len(s) * 4 / 3 < 100_000  # the guest agent's input travels base64 in one argv string (128 KiB cap)

@@ -1,0 +1,13 @@
+# One client per persona, 20 min (basic runs its quick tour once).
+network  = "piz-palu-prod"
+duration = "20m"
+seed     = 2
+
+[[group]]
+persona = "basic-quick"
+
+[[group]]
+persona = "browser"
+
+[[group]]
+persona = "downloader"
