@@ -60,22 +60,32 @@ def results_of(run_out):
         return {}
 
 
+def failed_phase(summary):
+    """`pre_run=100`: the first phase that did not end with 0, from the workflow's summary.json."""
+    if not summary.exists():
+        return "no summary.json"
+    phases = json.loads(summary.read_text())["phases"]
+    return next((f"{name}={p['exit']}" for name, p in phases.items() if p["exit"] not in (0, "skipped")), None)
+
+
 def collect(results, spec):
-    """Every <results>/<workflow>/vm-<i>/results/run.out: the persona files next to it, then the fleet report."""
+    """Every <results>/<workflow>/vm-<i>/: the persona files from results/run.out next to it, then the fleet report.
+    A VM the spec asked for and the results lack (no workflow, a failed phase) counts as MISSING, never as a pass."""
     clients = []
-    for run_out in sorted(results.glob("*/vm-*/results/run.out")):
-        files = results_of(run_out)
-        vm = run_out.parent.parent
+    for vm in sorted(p for p in results.glob("*/vm-*") if p.is_dir()):
+        files = results_of(vm / "results" / "run.out")
         for name, data in files.items():
             (vm / name).write_bytes(data)
-        summary = run_out.parent / "summary.json"
-        rc = json.loads(summary.read_text())["phases"].get("run", {}).get("exit") if summary.exists() else None
         v = json.loads(files["verdict.json"]) if "verdict.json" in files else None
         events = [json.loads(line) for line in files.get("events.jsonl", b"").decode().splitlines() if line.strip()]
         clients.append({"guest": f"{vm.parent.name}/{vm.name}", "persona": (v or {}).get("persona", "?"),
-                        "seed": (v or {}).get("seed"), "rc": rc, "verdict": v, "events": events})
+                        "seed": (v or {}).get("seed"), "rc": failed_phase(vm / "results" / "summary.json"),
+                        "verdict": v, "events": events})
+    expected = sum(g.get("count", 1) for g in spec.get("group", []))
+    clients += [{"guest": "none", "persona": "?", "seed": None, "rc": "no VM results", "verdict": None, "events": []}
+                for _ in range(expected - len(clients))]
     label = report.write_fleet(results, spec, clients)
-    print(f"fleet {label}: {results}/fleet-report.md ({len(clients)} VMs)", flush=True)
+    print(f"fleet {label}: {results}/fleet-report.md ({len(clients)} clients)", flush=True)
     return {"PASS": 0, "FAIL": 1}.get(label, 3)
 
 

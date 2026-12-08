@@ -262,7 +262,11 @@ def test_collect_reads_each_vms_results_from_its_run_out(tmp_path):
         d.mkdir(parents=True)
         (d / "run.out").write_text(text or run_out({"persona": "browser", "verdict": label, "seed": 3, "counts": {}}, ev))
         (d / "summary.json").write_text(json.dumps({"phases": {"run": {"exit": 0 if label else 1}}}))
-    rc = gvpn_e2e.collect(tmp_path, {"network": "t", "group": []})
+    (tmp_path / "gvpn-e2e-def" / "vm-0" / "results").mkdir(parents=True)  # pre_run failed: no run.out
+    (tmp_path / "gvpn-e2e-def" / "vm-0" / "results" / "summary.json").write_text(
+        json.dumps({"phases": {"pre_run": {"exit": 100}, "run": {"exit": "skipped"}}}))
+    rc = gvpn_e2e.collect(tmp_path, {"network": "t", "group": [{"persona": "browser", "count": 4}]})
     md = (tmp_path / "fleet-report.md").read_text()
-    assert rc == 3 and "gvpn-e2e-abc/vm-0 | browser | 3 | PASS" in md and "MISSING" in md
+    assert rc == 3 and "gvpn-e2e-abc/vm-0 | browser | 3 | PASS" in md
+    assert "rc pre_run=100" in md and "rc no VM results" in md and md.count("MISSING") == 3
     assert (tmp_path / "gvpn-e2e-abc" / "vm-0" / "events.jsonl").exists()
