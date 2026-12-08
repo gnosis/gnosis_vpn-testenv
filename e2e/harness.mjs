@@ -1,10 +1,14 @@
-// Per-exit e2e driver. Drives obscura (CDP) to browse real sites and run an in-page Cloudflare-endpoint speedtest, samples ICMP latency in parallel, and writes <OUTDIR>/<EXIT>.json. Env: EXIT, OUTDIR, EXPECTED_CC, CDP (default ws://127.0.0.1:9222/devtools/browser) NAV_TIMEOUT_MS, DOWNLOAD_SECS, UPLOAD_SECS, DWELL_MS, CRAWL_START, CRAWL_HOPS, PING_TARGETS, SPEEDTEST_RUNS
+// Per-exit e2e driver. Drives obscura (CDP) to browse real sites and run an in-page Cloudflare-endpoint speedtest, samples ICMP latency in parallel, and writes <OUTDIR>/<EXIT>.json. Env: EXIT, OUTDIR, EXPECTED_CC, CDP (default ws://127.0.0.1:9222/devtools/browser) NAV_TIMEOUT_MS, DOWNLOAD_SECS, UPLOAD_SECS, DWELL_MS, CRAWL_START, CRAWL_HOPS, PING_TARGETS, SPEEDTEST_RUNS, HARNESS_ACTION (tour|visit|crawl), SITE, OUTFILE
 import puppeteer from "puppeteer-core";
 import { readFileSync, writeFileSync } from "fs";
 import { spawn } from "child_process";
 
 const EXIT = process.env.EXIT || "unknown";
 const OUTDIR = process.env.OUTDIR || ".";
+// tour: the whole per-exit pass. visit (SITE=<label>) and crawl run one action for personas/.
+const ACTION = process.env.HARNESS_ACTION || "tour";
+const SITE = process.env.SITE || "";
+const OUTFILE = process.env.OUTFILE || `${OUTDIR}/${EXIT}.json`;
 const EXPECTED_CC = process.env.EXPECTED_CC || "";
 const CDP = process.env.CDP || "ws://127.0.0.1:9222/devtools/browser";
 const NAV_TIMEOUT_MS = +(process.env.NAV_TIMEOUT_MS || 90000);
@@ -20,7 +24,7 @@ const SPEEDTEST_LABELS = Array.from(
   (_, i) => `run${i + 1}`,
 );
 // Sampled for the whole exit window. The second entry is the tunnel gateway, which differs per environment (jura-dev 10.128.0.1, testenv 10.129.0.1 — the wg peer address from [connection.ping] in the generated client.toml).
-const PING_TARGETS = (process.env.PING_TARGETS || "1.1.1.1,10.128.0.1")
+const PING_TARGETS = (process.env.PING_TARGETS ?? "1.1.1.1,10.128.0.1")
   .split(",")
   .map((t) => t.trim())
   .filter(Boolean);
@@ -486,6 +490,7 @@ async function crawl(page, startUrl, hops) {
 // ---- main ----
 const result = {
   exit: EXIT,
+  action: ACTION,
   expected_cc: EXPECTED_CC,
   started_at: nowISO(),
   cdp: CDP,
@@ -509,56 +514,64 @@ let page;
 try {
   browser = await puppeteer.connect({ browserWSEndpoint: CDP });
   page = await browser.newPage();
-  result.egress = await egressCheck(page);
-  result.egress_match = EXPECTED_CC ? result.egress.loc === EXPECTED_CC : null;
-  console.log(
-    `[${EXIT}] egress: ${JSON.stringify(result.egress)} match=${result.egress_match}`,
-  );
-
-  result.navigations = [];
-  for (const site of SITES) {
-    const rec = await visit(page, site);
+  if (ACTION === "visit") {
+    const site = SITES.find((s) => s.label === SITE);
+    if (!site) throw new Error(`unknown SITE "${SITE}"`);
+    result.navigations = [await visit(page, site)];
+  } else if (ACTION === "crawl") {
+    result.crawl = await crawl(page, CRAWL_START, CRAWL_HOPS);
+  } else {
+    result.egress = await egressCheck(page);
+    result.egress_match = EXPECTED_CC ? result.egress.loc === EXPECTED_CC : null;
     console.log(
-      [
-        `[${EXIT}] ${rec.label} -> ${rec.outcome}`,
-        `status=${rec.http_status ?? "-"}`,
-        `dcl=${rec.dcl_ms ?? "-"}ms`,
-        `load=${rec.load_ms ?? rec.total_ms ?? "-"}ms`,
-        // Spell both out: "1/0" gave no clue which kind of failure it was, or whose.
-        `http_errors=${rec.failed_responses}${summarise(rec.http_errors, (e) => `${e.status} ${e.host}`)}`,
-        `dropped=${rec.request_failures}${summarise(rec.dropped_requests, (d) => `${d.host} ${d.reason}`)}`,
-        rec.error ? `err="${rec.error}"` : "",
-      ]
-        .filter(Boolean)
-        .join(" "),
+      `[${EXIT}] egress: ${JSON.stringify(result.egress)} match=${result.egress_match}`,
     );
-    result.navigations.push(rec);
-  }
-  const okCount = result.navigations.filter((n) => n.outcome === "ok").length;
-  console.log(
-    `[${EXIT}] navigations ok: ${okCount}/${result.navigations.length}`,
-  );
 
-  result.crawl = await crawl(page, CRAWL_START, CRAWL_HOPS);
-  const crawlOk = result.crawl.filter((h) => h.outcome === "ok");
-  const crawlAvg = crawlOk.length
-    ? Math.round(crawlOk.reduce((a, h) => a + h.ms, 0) / crawlOk.length)
-    : "-";
-  console.log(
-    `[${EXIT}] crawl: ${crawlOk.length}/${result.crawl.length} hops ok, avg ${crawlAvg}ms`,
-  );
+    result.navigations = [];
+    for (const site of SITES) {
+      const rec = await visit(page, site);
+      console.log(
+        [
+          `[${EXIT}] ${rec.label} -> ${rec.outcome}`,
+          `status=${rec.http_status ?? "-"}`,
+          `dcl=${rec.dcl_ms ?? "-"}ms`,
+          `load=${rec.load_ms ?? rec.total_ms ?? "-"}ms`,
+          // Spell both out: "1/0" gave no clue which kind of failure it was, or whose.
+          `http_errors=${rec.failed_responses}${summarise(rec.http_errors, (e) => `${e.status} ${e.host}`)}`,
+          `dropped=${rec.request_failures}${summarise(rec.dropped_requests, (d) => `${d.host} ${d.reason}`)}`,
+          rec.error ? `err="${rec.error}"` : "",
+        ]
+          .filter(Boolean)
+          .join(" "),
+      );
+      result.navigations.push(rec);
+    }
+    const okCount = result.navigations.filter((n) => n.outcome === "ok").length;
+    console.log(
+      `[${EXIT}] navigations ok: ${okCount}/${result.navigations.length}`,
+    );
 
-  result.speedtests = [];
-  for (const label of SPEEDTEST_LABELS) {
+    result.crawl = await crawl(page, CRAWL_START, CRAWL_HOPS);
+    const crawlOk = result.crawl.filter((h) => h.outcome === "ok");
+    const crawlAvg = crawlOk.length
+      ? Math.round(crawlOk.reduce((a, h) => a + h.ms, 0) / crawlOk.length)
+      : "-";
     console.log(
-      `[${EXIT}] speedtest ${label} (down ${DOWNLOAD_SECS}s / up ${UPLOAD_SECS}s)...`,
+      `[${EXIT}] crawl: ${crawlOk.length}/${result.crawl.length} hops ok, avg ${crawlAvg}ms`,
     );
-    const st = await runSpeedtest(page, label);
-    console.log(
-      `[${EXIT}] ${label}: down=${st.download.mbps ?? st.download.error} up=${st.upload.mbps ?? st.upload.error} lat=${st.latency.avg_ms ?? st.latency.error}`,
-    );
-    result.speedtests.push(st);
-    await sleep(3000);
+
+    result.speedtests = [];
+    for (const label of SPEEDTEST_LABELS) {
+      console.log(
+        `[${EXIT}] speedtest ${label} (down ${DOWNLOAD_SECS}s / up ${UPLOAD_SECS}s)...`,
+      );
+      const st = await runSpeedtest(page, label);
+      console.log(
+        `[${EXIT}] ${label}: down=${st.download.mbps ?? st.download.error} up=${st.upload.mbps ?? st.upload.error} lat=${st.latency.avg_ms ?? st.latency.error}`,
+      );
+      result.speedtests.push(st);
+      await sleep(3000);
+    }
   }
 } catch (e) {
   result.fatal_error = String(e);
@@ -581,8 +594,6 @@ result.wall_secs = Math.round(
   (Date.parse(result.ended_at) - Date.parse(result.started_at)) / 1000,
 );
 
-writeFileSync(`${OUTDIR}/${EXIT}.json`, JSON.stringify(result, null, 2));
-console.log(
-  `[${EXIT}] wrote ${OUTDIR}/${EXIT}.json (wall ${result.wall_secs}s)`,
-);
+writeFileSync(OUTFILE, JSON.stringify(result, null, 2));
+console.log(`[${EXIT}] wrote ${OUTFILE} (wall ${result.wall_secs}s)`);
 process.exit(0);
