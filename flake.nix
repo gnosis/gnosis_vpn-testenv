@@ -61,6 +61,8 @@
                 jq
                 # HTTP/3 for the 100 MB pulls in e2e/download.sh
                 curl
+                # the downloader persona's BitTorrent action
+                aria2
                 just
                 (python3.withPackages (ps: [ ps.pytest ]))
                 bats
