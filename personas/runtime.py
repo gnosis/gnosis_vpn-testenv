@@ -14,7 +14,7 @@ import urllib.request
 from datetime import datetime, timezone
 
 from . import actions as actions_mod
-from . import client
+from . import client, report
 
 DEFAULT_FAIL = {"action_fail_rate": 0.2, "session_drops": 0, "rx_stalls": 0}
 EXIT_FALLBACKS = 2
@@ -160,9 +160,13 @@ def start_obscura(out, port):
 def connect_auto(events, policy, cfg):
     """Connects as a user would: the policy's exit, or Auto's pick falling back to the next ranked one."""
     ready = cfg.get("dest_ready_timeout_s", 180)
-    if policy == "auto":
+    if policy == "auto" or policy.startswith("spread:"):
         client.wait_for(lambda st: client.ranked_exits(st), ready)
-        candidates = [e["id"] for e in client.ranked_exits(client.status())][:EXIT_FALLBACKS + 1]
+        ranked = [e["id"] for e in client.ranked_exits(client.status())]
+        if policy.startswith("spread:") and ranked:  # client i of a fleet starts at rank i, so a group spreads out
+            k = int(policy.split(":")[1]) % len(ranked)
+            ranked = ranked[k:] + ranked[:k]
+        candidates = ranked[:EXIT_FALLBACKS + 1]
         if not candidates:
             events.emit("connect", "infra", error="no routable, graded exit")
             return None
@@ -238,11 +242,10 @@ def run(name, cfg, *, duration, seed, exit_policy, out, network, cdp_port=9222):
         client.disconnect(60)
         if obscura:
             obscura.terminate()
-    evs = [json.loads(line) for line in (out / "events.jsonl").read_text().splitlines()] \
-        if (out / "events.jsonl").exists() else []
-    label, reasons, counts = verdict(evs, cfg.get("fail", {}))
-    (out / "verdict.json").write_text(json.dumps(
-        {"persona": name, "verdict": label, "reasons": reasons, "counts": counts, "seed": seed,
-         "network": network, "exit_policy": exit_policy, "duration_s": duration}, indent=2) + "\n")
+    label, reasons, counts = verdict(report.read_events(out / "events.jsonl"), cfg.get("fail", {}))
+    v = {"persona": name, "verdict": label, "reasons": reasons, "counts": counts, "seed": seed, "network": network,
+         "exit_policy": exit_policy, "duration_s": duration}
+    (out / "verdict.json").write_text(json.dumps(v, indent=2) + "\n")
+    report.write_persona(out, v)
     print(f"verdict {label} {'; '.join(reasons)} {counts}", flush=True)
     return label
