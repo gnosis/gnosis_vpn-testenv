@@ -141,8 +141,11 @@ and pool are arguments.
 
 1. Runtime, `basic` (wrapped tour), `browser`, `downloader`; one client in one
    guest.
-2. Fleet spec and fleet run on the GCP host; the 5/2/3 mix for 45 min.
-3. Rest of #44: always-on (systemd), idler, chaos; then #45 Zulip.
+2. Fleet run on the GCP host (branch `em/personas-fleet`, not merged): the 5/2/3
+   mix, and up to 50 clients for a scale test.
+3. Fleet run on the gitops gvpn-e2e workflow (Proxmox, DynamicVMs, identity
+   pools), started from CI: the path that merges.
+4. Rest of #44: always-on (systemd), idler, chaos; then #45 Zulip.
 
 ## Decisions
 
@@ -151,5 +154,7 @@ and pool are arguments.
 3. `basic`: the tour is ported to Python.
 4. Default exit policy: `auto`.
 5. `browser` browses only, no speed tests.
-6. Stacked PRs: `em/personas` on `feat/e2e-request` (#55), the fleet run on top
-   of it with `em/vm-run-libvirt` (#54) merged in.
+6. `em/personas` (this runtime) is a PR on `feat/e2e-request` (#55) and merges.
+   The GCP fleet run (`em/personas-fleet`, with #54's libvirt `vm-run.sh`) stays
+   a separate branch: it is not unified with the Proxmox path, which is the
+   long-term one.
