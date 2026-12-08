@@ -103,7 +103,7 @@ class Detector:
 def verdict(events, fail):
     """PASS / FAIL / INCONCLUSIVE from the events, against the persona's fail thresholds."""
     fail = {**DEFAULT_FAIL, **fail}
-    acts = [e for e in events if e["action"] not in ("session_drop", "rx_stall", "disconnect")]
+    acts = [e for e in events if e["action"] not in ("session_drop", "rx_stall", "disconnect", "browser_restart")]
     judged = [e for e in acts if e["outcome"] not in ("infra", "fallback")]
     failed = [e for e in judged if e["outcome"] != "ok"]
     counts = {"actions": len(judged), "failed": len(failed), "infra": sum(e["outcome"] == "infra" for e in acts),
@@ -147,7 +147,7 @@ def start_obscura(out, port):
     # obscura's own page.goto deadline (30 s) is below the harness's NAV_TIMEOUT_MS
     env = {"OBSCURA_NAV_TIMEOUT_MS": "90000", **os.environ}
     p = subprocess.Popen(["obscura", "serve", "--port", str(port), "--stealth"], env=env,
-                         stdout=open(out / "obscura-serve.log", "w"), stderr=subprocess.STDOUT)
+                         stdout=open(out / "obscura-serve.log", "a"), stderr=subprocess.STDOUT)
     for _ in range(40):
         try:
             urllib.request.urlopen(url, timeout=2)
@@ -219,6 +219,10 @@ def run(name, cfg, *, duration, seed, exit_policy, out, network, cdp_port=9222):
             todo = list(sequence)
             while time.monotonic() < session_end and not detector.dropped:
                 action = todo.pop(0) if sequence else pick(rng, cfg["actions"])
+                if action in actions_mod.BROWSER_ACTIONS and obscura and obscura.poll() is not None:
+                    # obscura can crash on a page (stack overflow seen on wikipedia); a dead browser fails every later action
+                    events.emit("browser_restart", "restart", exit=ctx.exit, error=f"obscura exited {obscura.returncode}")
+                    obscura = start_obscura(out, cdp_port)
                 t0 = time.monotonic()
                 detector.busy = True
                 try:
@@ -237,6 +241,8 @@ def run(name, cfg, *, duration, seed, exit_policy, out, network, cdp_port=9222):
             events.emit("disconnect", "ok" if ok else "fail", exit=ctx.exit)
             if sequence:
                 break
+    except KeyboardInterrupt:  # SIGTERM from a fleet stop or vm-run timeout: still leave a verdict behind
+        events.emit("stopped", "infra", exit=ctx.exit, error="interrupted before the run's end")
     finally:
         stop.set()
         client.disconnect(60)

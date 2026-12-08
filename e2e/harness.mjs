@@ -574,7 +574,8 @@ try {
     }
   }
 } catch (e) {
-  result.fatal_error = String(e);
+  // puppeteer.connect rejects with a ws ErrorEvent, which String() renders as [object Object]
+  result.fatal_error = e?.message || String(e);
   console.error(`[${EXIT}] FATAL`, e);
 } finally {
   try {
