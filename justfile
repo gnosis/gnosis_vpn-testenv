@@ -436,9 +436,14 @@ drain-report *args:
 wg-traffic *args:
     ./scripts/wg-traffic.sh {{ args }}
 
-# run the offline bats suites for scripts/ and e2e/ (no network, uses fakes)
+# run the offline bats suites for scripts/ and e2e/ and the persona runtime's tests (no network, uses fakes)
 test-scripts:
     bats --print-output-on-failure scripts/tests e2e/tests
+    python3 -m pytest -q personas/tests
+
+# run one persona against the client on this machine (see docs/personas-design.md), e.g. just persona browser --duration 45m
+persona *args:
+    python3 -m personas run {{ args }}
 
 # ─── Metrics ─────────────────────────────────────────────────────────────────
 
