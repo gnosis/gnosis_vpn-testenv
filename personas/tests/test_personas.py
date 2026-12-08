@@ -1,0 +1,159 @@
+"""Offline tests of the persona runtime: no client, no network."""
+import json
+import random
+import sys
+from pathlib import Path
+
+import pytest
+
+from personas import actions, client, runtime
+
+HERE = Path(__file__).resolve().parent
+
+
+def dest(id, state="routable", pct=100, probe=None):
+    rh = {"state": {"type": state}, "percent_of_best": pct}
+    if probe is not None:
+        rh["quick_probe"] = probe
+    return {"destination": {"id": id}, "route_health": rh}
+
+
+def slots(n):
+    return {"load": {"slots": {"available": n}}}
+
+
+def test_durations():
+    assert runtime.seconds("90s") == 90
+    assert runtime.seconds("1h30m") == 5400
+    assert runtime.seconds(20) == 20
+    with pytest.raises(ValueError):
+        runtime.seconds("soon")
+
+
+def test_the_same_seed_picks_the_same_actions():
+    def picks(seed):
+        rng = random.Random(seed)
+        return [runtime.pick(rng, {"browse": 6, "crawl": 3}) for _ in range(20)]
+
+    assert picks(7) == picks(7)
+    assert set(picks(7)) == {"browse", "crawl"}
+
+
+def test_exits_rank_as_the_apps_auto():
+    st = {"destinations": [
+        dest("zeta", pct=95),
+        dest("alpha", pct=91),
+        dest("full", pct=99, probe={"type": "checked", **slots(0)}),
+        dest("probing", pct=70, probe={"type": "checking", "last": slots(2)}),
+        dest("down", state="not_routable"),
+        dest("ungraded", pct=None),
+    ]}
+    assert [e["id"] for e in client.ranked_exits(st)] == ["alpha", "zeta", "probing"]
+
+
+def test_route_state_names_unrecoverable_reasons():
+    st = {"destinations": [{"destination": {"id": "x"},
+                            "route_health": {"state": {"type": "unrecoverable", "reason": {"type": "not_allowed"}}}}]}
+    assert client.route_state(st, "x") == "unrecoverable: not_allowed"
+    assert client.route_state(st, "y") == "unknown"
+
+
+def ev(action, outcome):
+    return {"action": action, "outcome": outcome}
+
+
+def test_verdicts():
+    assert runtime.verdict([ev("connect", "ok"), ev("browse", "ok")], {})[0] == "PASS"
+    assert runtime.verdict([ev("connect", "fallback"), ev("connect", "ok"), ev("tour", "ok")],
+                           {"action_fail_rate": 0})[0] == "PASS"
+    label, reasons, _ = runtime.verdict([ev("connect", "ok"), ev("tour", "fail")], {"action_fail_rate": 0})
+    assert label == "FAIL" and "1/2 actions failed" in reasons[0]
+    assert runtime.verdict([ev("connect", "ok"), ev("browse", "ok"), ev("session_drop", "fail")], {})[0] == "FAIL"
+    assert runtime.verdict([ev("preflight", "infra")], {})[0] == "INCONCLUSIVE"
+    assert runtime.verdict([], {})[0] == "INCONCLUSIVE"
+
+
+class Sink:
+    def __init__(self):
+        self.seen = []
+
+    def emit(self, action, outcome, **fields):
+        self.seen.append(action)
+
+
+def connected(exit_id):
+    return {"connection": {"type": "connected", "destination": exit_id}}
+
+
+def test_detector_reports_a_drop_once():
+    sink = Sink()
+    d = runtime.Detector(sink, stall_s=60)
+    d.arm("a")
+    d.step(connected("a"), 1, 0)
+    d.step({"connection": {"type": "disconnected"}}, 1, 2)
+    d.step({"connection": {"type": "disconnected"}}, 1, 4)
+    assert sink.seen == ["session_drop"] and d.dropped
+
+
+def test_detector_reports_flat_rx_only_while_an_action_runs():
+    sink = Sink()
+    d = runtime.Detector(sink, stall_s=60)
+    d.arm("a")
+    for t in range(0, 200, 2):     # idle, think time: flat rx is fine
+        d.step(connected("a"), 5, t)
+    d.busy = True
+    for t in range(200, 400, 2):
+        d.step(connected("a"), 5, t)
+    assert sink.seen == ["rx_stall"]
+
+
+def test_download_outcomes_match_download_sh():
+    assert actions.classify(0, 200, 10) == "ok"
+    assert actions.classify(0, 404, 10) == "http:404"
+    assert actions.classify(28, 0, 5) == "truncated"
+    assert actions.classify(28, 0, 0) == "stalled"
+    assert actions.classify(6, 0, 0) == "error:6"
+
+
+def test_the_newest_iso_is_torrented():
+    sums = ("aa" * 32 + " *ubuntu-24.04.4-live-server-amd64.iso\n"
+            + "bb" * 32 + " *ubuntu-24.04.5-live-server-amd64.iso\n"
+            + "cc" * 32 + " *ubuntu-24.04.5.1-desktop-amd64.iso\n")
+    assert actions.latest_iso(sums, "live-server-amd64") == ("ubuntu-24.04.5-live-server-amd64.iso", "bb" * 32)
+    assert actions.latest_iso(sums, "wsl") is None
+
+
+def test_aria2_summary_line():
+    m = actions.SUMMARY.search("[#0be1c1 1.7MiB/3.7GiB(0%) CN:12 SD:0 DL:2.5MiB ETA:13h6m6s]")
+    assert m.group(4) == "12" and actions.to_bytes(m.group(5)) == 2.5 * 1024**2
+
+
+def test_shipped_personas_load_and_unknown_actions_are_refused(tmp_path):
+    assert {"basic", "browser", "downloader"} <= set(runtime.load_personas(HERE.parent / "personas.toml"))
+    bad = tmp_path / "p.toml"
+    bad.write_text('[x]\nactions = { fly = 1 }\nthink = ["1s", "2s"]\nsession = ["1m", "2m"]\n')
+    with pytest.raises(ValueError, match="fly"):
+        runtime.load_personas(bad)
+
+
+@pytest.fixture
+def fake_client(tmp_path, monkeypatch):
+    monkeypatch.setattr(client, "CTL", [sys.executable, str(HERE / "fake_ctl.py")])
+    monkeypatch.setenv("FAKE_CTL_STATE", str(tmp_path / "ctl-state.json"))
+    monkeypatch.setattr(runtime.time, "sleep", lambda s: None)
+    monkeypatch.setattr(client.time, "sleep", lambda s: None)
+    ran = []
+    monkeypatch.setitem(actions.ACTIONS, "tour", lambda ctx: (ran.append(ctx.exit), ("ok", {}))[1])
+    return ran
+
+
+def test_a_sequence_persona_falls_back_when_auto_pick_does_not_connect(fake_client, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_CTL_DEAD", "a")
+    cfg = {"sequence": ["tour"], "settle_s": 0, "connect_timeout_s": 0, "dest_ready_timeout_s": 0,
+           "fail": {"action_fail_rate": 0}}
+    label = runtime.run("basic", cfg, duration=None, seed=1, exit_policy="auto", out=tmp_path / "out", network="t")
+    events = [json.loads(line) for line in (tmp_path / "out" / "events.jsonl").read_text().splitlines()]
+    assert [(e["action"], e["outcome"], e.get("exit")) for e in events] == [
+        ("connect", "fallback", "a"), ("connect", "ok", "b"), ("tour", "ok", "b"), ("disconnect", "ok", "b")]
+    assert fake_client == ["b"] and label == "PASS"
+    assert json.loads((tmp_path / "out" / "verdict.json").read_text())["seed"] == 1

@@ -1,0 +1,25 @@
+# Persona definitions for `python3 -m personas run <name>` (docs/personas-design.md).
+# Weighted personas run sessions: connect, actions picked by weight with think time between them until the session
+# span ends, disconnect, reconnect. A sequence persona connects once, runs its sequence and stops.
+# stall: wg rx flat this long while an action runs is an rx_stall (default 60s); a torrent without progress for
+# as long is stalled.
+# fail: action_fail_rate (failed / judged actions), session_drops, rx_stalls; a connect miss covered by a fallback
+# exit is not judged.
+
+[basic]
+sequence = ["tour"]
+fail = { action_fail_rate = 0.0 }
+
+[browser]
+actions = { browse = 6, crawl = 3 }
+sites = ["youtube-home", "youtube-watch", "cnn-home", "cnn-world", "wikipedia", "bbc", "github", "reddit", "amazon"]
+think = ["5s", "60s"]
+session = ["20m", "60m"]
+fail = { action_fail_rate = 0.2, session_drops = 0, rx_stalls = 0 }
+
+[downloader]
+actions = { torrent = 2, http_1g = 2, http_parallel = 1 }
+think = ["10s", "2m"]
+session = ["30m", "90m"]
+stall = "120s"
+fail = { action_fail_rate = 0.2, session_drops = 0, rx_stalls = 0 }
