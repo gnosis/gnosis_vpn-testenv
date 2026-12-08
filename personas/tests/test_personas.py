@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from personas import actions, client, runtime
+from personas import actions, client, report, runtime
 
 HERE = Path(__file__).resolve().parent
 
@@ -157,3 +157,38 @@ def test_a_sequence_persona_falls_back_when_auto_pick_does_not_connect(fake_clie
         ("connect", "fallback", "a"), ("connect", "ok", "b"), ("tour", "ok", "b"), ("disconnect", "ok", "b")]
     assert fake_client == ["b"] and label == "PASS"
     assert json.loads((tmp_path / "out" / "verdict.json").read_text())["seed"] == 1
+    csv_lines = (tmp_path / "out" / "results.csv").read_text().splitlines()
+    assert csv_lines[0].startswith("ts,client,persona") and len(csv_lines) == 5
+    assert "# Persona basic: PASS" in (tmp_path / "out" / "report.md").read_text()
+
+
+def test_rows_carry_each_actions_throughput():
+    def ev(action, outcome="ok", **m):
+        return {"ts": "t", "client": "c", "persona": "p", "exit": "x", "action": action, "outcome": outcome,
+                "metrics": m}
+
+    rows = [report.to_row(e) for e in (
+        ev("http_parallel", mbps_total=40.5, transfers=4, outcomes=["ok"] * 4),
+        ev("torrent", avg_mbps=12.0, peak_mbps=30.0, iso="u.iso", max_peers=40),
+        ev("tour", downloads=[{"outcome": "ok", "mbps": 10}, {"outcome": "stalled", "mbps": 0},
+                              {"outcome": "ok", "mbps": 30}], navs_ok=9, navs=9),
+        ev("browse", load_ms=812, site="bbc"),
+        ev("connect", "fallback", secs=150))]
+    assert [r["mbps"] for r in rows] == [40.5, 12.0, 20.0, None, None]
+    assert rows[3]["load_ms"] == 812 and rows[3]["note"] == "bbc"
+    md = "\n".join(report.sections(rows))
+    assert "| p | http_parallel | 1 | 1 | 0 |" in md and "| x | 0 | 1 | 4 | 0 |" in md
+
+
+def test_fleet_verdict():
+    assert report.fleet_verdict(["PASS", "PASS"]) == "PASS"
+    assert report.fleet_verdict(["PASS", "INCONCLUSIVE", "FAIL"]) == "FAIL"
+    assert report.fleet_verdict(["PASS", "MISSING"]) == "INCONCLUSIVE"
+    assert report.fleet_verdict([]) == "INCONCLUSIVE"
+
+
+def test_spread_starts_client_i_at_rank_i(fake_client, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_CTL_EXITS", "a,b,c")
+    events = runtime.Events(tmp_path / "events.jsonl")
+    cfg = {"connect_timeout_s": 0, "dest_ready_timeout_s": 0}
+    assert runtime.connect_auto(events, "spread:4", cfg) == "b"

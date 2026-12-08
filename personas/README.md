@@ -15,11 +15,21 @@ Definitions live in `personas.toml`; actions in `actions.py`: `tour`, `browse`,
 `crawl`, `http_1g`, `http_parallel`, `torrent` (the newest Ubuntu live-server
 ISO, 3.7 GiB, checked against `SHA256SUMS`, deleted after).
 
-Output (`--out`, default `persona-runs/<persona>-<ts>`): `events.jsonl` (one
-line per connect, action, disconnect and detector finding), `verdict.json` (PASS
-/ FAIL / INCONCLUSIVE with reasons and counts), `raw/` (harness records and
-logs, nerd-stats per session). Exit code: 0 PASS, 1 FAIL, 2 usage, 3
-INCONCLUSIVE.
+Output (`--out`, default `persona-runs/<persona>-<ts>`):
+
+- `report.md`: verdict and reasons, then per action n / ok / not ok, duration
+  p50/p95, Mbps p50/p5, page load p50/p95; per exit connects and Mbps; every
+  event that was not ok.
+- `results.csv`: one row per event (`ts, client, persona, network,
+  client_version, exit, action, outcome, detail, secs, mbps, load_ms, note,
+  error`).
+- `events.jsonl`: the same events with every metric (the source of both).
+- `verdict.json`: PASS / FAIL / INCONCLUSIVE with reasons and counts.
+- `raw/`: harness records and logs, nerd-stats per session.
+
+Exit code: 0 PASS, 1 FAIL, 2 usage, 3 INCONCLUSIVE. `--exit-policy`: `auto`
+(default, the app's pick with fallback), `spread:<i>` (start at rank i) or an
+exit id. `TORRENT_WORK_DIR` moves the 3.7 GiB download off the output dir.
 
 The client is driven through `gnosis_vpn-ctl -o json` (`GVPN_CTL` overrides the
 command); the detector reads `wg0_gnosisvpn`'s rx counter (`WG_IFACE`). The

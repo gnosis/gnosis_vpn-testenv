@@ -1,4 +1,4 @@
-"""python3 -m personas run <persona> [--duration 45m] [--seed N] [--exit-policy auto|<exit id>] [--out DIR]
+"""python3 -m personas run <persona> [--duration 45m] [--seed N] [--exit-policy auto|spread:<i>|<exit id>] [--out DIR]
 Exit: 0 PASS, 1 FAIL, 2 usage, 3 INCONCLUSIVE."""
 import argparse
 import os
@@ -24,7 +24,7 @@ def main():
     r.add_argument("persona")
     r.add_argument("--duration", help="e.g. 45m; default: one sequence, or forever for a weighted persona")
     r.add_argument("--seed", type=int, help="default: random, logged so a run replays")
-    r.add_argument("--exit-policy", default="auto", help="auto (the app's pick) or an exit id")
+    r.add_argument("--exit-policy", default="auto", help="auto (the app's pick), spread:<i> (rank i, round-robin) or an exit id")
     r.add_argument("--out", type=Path)
     r.add_argument("--network", default=os.environ.get("GVPN_NETWORK", ""))
     r.add_argument("--personas", type=Path, default=HERE / "personas.toml")

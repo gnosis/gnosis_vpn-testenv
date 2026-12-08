@@ -125,7 +125,7 @@ def torrent(ctx):
     if not found:
         return "error", {"error": "no ISO in SHA256SUMS"}
     name, sha = found
-    work = ctx.out / "torrent-work"
+    work = Path(os.environ.get("TORRENT_WORK_DIR") or ctx.out / "torrent-work")  # 3.7 GiB: keep it off shares
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir()
     cmd = ["aria2c", f"--dir={work}", "--seed-time=0", f"--max-upload-limit={ctx.cfg.get('upload_limit', '1M')}",
