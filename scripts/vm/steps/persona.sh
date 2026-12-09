@@ -61,6 +61,7 @@ done
 since=$(date -u -d "@$started" +%Y-%m-%dT%H:%M:%S)
 for f in "$client_home"/.local/state/gnosisvpn/worker.log*; do zcat -f "$f"; done 2>/dev/null |
     awk -v t="$since" '$1 >= t' | gzip >/tmp/out/worker.log.gz || true
+awk -v t="$since" '$1 >= t' /var/log/gnosisvpn/gnosisvpn.log 2>/dev/null | gzip >/tmp/out/gnosisvpn.log.gz || true
 gzip -c "$out/persona.log" >/tmp/out/persona.log.gz 2>/dev/null || true
 [ -f /tmp/out/verdict.json ] || exit 2
 exit "$rc"
