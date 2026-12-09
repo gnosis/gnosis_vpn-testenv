@@ -6,6 +6,7 @@ import random
 import shlex
 import subprocess
 import tarfile
+import time
 import tomllib
 from datetime import datetime, timezone
 from pathlib import Path
@@ -72,8 +73,12 @@ def run(spec_path, personas, *, host, guests, transport, out, ref, ship, dry_run
     out = out or REPO / "fleet-runs" / f"{spec.get('network', 'fleet')}-{run_id}"
     out.mkdir(parents=True, exist_ok=True)
     payload = overlay() if ship else ""
+    # stagger = "1m": clients start one after another, not in one burst on the payment relayer
+    stagger = seconds(spec["stagger"]) if spec.get("stagger") else 0
     procs = []
-    for guest, c in zip(guests, todo):
+    for i, (guest, c) in enumerate(zip(guests, todo)):
+        if stagger and i and not dry_run:
+            time.sleep(stagger)
         c["guest"] = guest
         d = out / guest
         d.mkdir(exist_ok=True)
