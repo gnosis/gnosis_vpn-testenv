@@ -57,5 +57,10 @@ rm -rf /tmp/out && mkdir -p /tmp/out
 for f in verdict.json report.md results.csv events.jsonl; do
     if [ -f "$out/$f" ]; then cp "$out/$f" /tmp/out/; fi
 done
+# the worker log of this run only: what explains a drop or a stall the events just count
+since=$(date -u -d "@$started" +%Y-%m-%dT%H:%M:%S)
+for f in "$client_home"/.local/state/gnosisvpn/worker.log*; do zcat -f "$f"; done 2>/dev/null |
+    awk -v t="$since" '$1 >= t' | gzip >/tmp/out/worker.log.gz || true
+gzip -c "$out/persona.log" >/tmp/out/persona.log.gz 2>/dev/null || true
 [ -f /tmp/out/verdict.json ] || exit 2
 exit "$rc"
