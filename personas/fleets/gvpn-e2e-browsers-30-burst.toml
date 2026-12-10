@@ -1,0 +1,10 @@
+# 30 browsers on the app's Auto exit, 10 min, all in one gvpn-e2e-run (no stagger).
+# One run reserves all 30 or none: needs maxClients >= 30 in the host catalog.
+network     = "piz-palu-prod"
+duration    = "10m"
+seed        = 31
+testenv_ref = "em/personas-proxmox"
+
+[[group]]
+persona = "browser"
+count   = 30
