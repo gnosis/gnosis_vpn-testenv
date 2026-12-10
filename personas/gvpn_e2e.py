@@ -43,7 +43,7 @@ def command(spec, g, gvpn_e2e_run, results):
     # gvpn-e2e-run splits --client-env on "," and "=": such a value would shift every field after it
     if bad := [k for k, v in env.items() if any(c in str(v) for c in ",= \t\n")]:
         raise ValueError(f"spec values for {', '.join(bad)} contain a comma, '=' or whitespace")
-    run_s = int(seconds(duration)) + 3600 if duration else 10800  # nix and the testenv shell come first
+    run_s = int(seconds(duration)) + 1800 if duration else 10800  # duration is a hard cap; setup, report and slack on top
     cmd = [gvpn_e2e_run, "--run", str(STEP), "--clients", str(g.get("count", 1)),
            "--client-env", ",".join(f"{k}={v}" for k, v in env.items() if v != ""),
            "--phase-timeout", str(run_s), "--lifetime", f"{min(24, math.ceil(run_s / 3600) + 1)}h",

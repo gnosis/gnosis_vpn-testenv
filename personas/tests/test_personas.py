@@ -2,6 +2,7 @@
 import json
 import random
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -230,6 +231,26 @@ def test_a_dead_browser_is_restarted_and_not_judged(fake_client, tmp_path, monke
     assert label == "PASS"
 
 
+def test_actions_are_capped_at_the_run_end_and_a_cut_one_is_not_judged(fake_client, tmp_path, monkeypatch):
+    caps = []
+
+    def long_tour(ctx):
+        caps.append(ctx.cap(3600))
+        if len(caps) == 1:
+            return "ok", {}
+        while time.monotonic() < ctx.end:  # runs into the end of the run, as a torrent would
+            pass
+        return "timeout", {}
+
+    monkeypatch.setitem(actions.ACTIONS, "tour", long_tour)
+    cfg = {"sequence": ["tour", "tour"], "settle_s": 0, "connect_timeout_s": 0, "dest_ready_timeout_s": 0}
+    label = runtime.run("basic", cfg, duration=0.5, seed=1, exit_policy="auto", out=tmp_path / "o", network="t")
+    events = report.read_events(tmp_path / "o" / "events.jsonl")
+    assert [e["outcome"] for e in events if e["action"] == "tour"] == ["ok", "cut"]
+    assert caps == [1, 1] and label == "PASS"
+    assert runtime.verdict(events, {})[2]["cut"] == 1
+
+
 def test_an_interrupted_run_still_writes_an_inconclusive_verdict(fake_client, tmp_path, monkeypatch):
     def interrupted(ctx):
         raise KeyboardInterrupt
@@ -249,7 +270,7 @@ def test_a_gvpn_e2e_group_becomes_one_run_with_the_persona_in_its_env():
     env = dict(kv.split("=", 1) for kv in cmd[cmd.index("--client-env") + 1].split(","))
     assert env["PERSONA"] == "downloader" and env["PERSONA_DURATION"] == "20m" and env["TESTENV_REF"]
     assert env["GNOSISVPN_HOPR_BLOKLI_URL"].startswith("https://")
-    assert cmd[cmd.index("--clients") + 1] == "1" and cmd[cmd.index("--lifetime") + 1] == "3h"
+    assert cmd[cmd.index("--clients") + 1] == "1" and cmd[cmd.index("--lifetime") + 1] == "2h"
     assert len(gvpn_e2e.STEP.read_text()) <= 8000  # the workflow's limit per script
     assert [len(gvpn_e2e.launches(spec)), len(gvpn_e2e.launches({**spec, "stagger": "1m"}))] == [3, 3]
     mix = {**spec, "stagger": "15s", "group": [{"persona": "browser", "count": 3}, {"persona": "basic"}]}

@@ -72,9 +72,11 @@ python3 -m personas gvpn-e2e personas/fleets/gvpn-e2e-one-each.toml --dry-run   
 python3 -m personas gvpn-e2e personas/fleets/gvpn-e2e-one-each.toml
 ```
 
-It takes about 30 to 40 min (VM boot and client install 4 to 7 min, the personas
-20 min, then collection) and prints one line per group, then the fleet verdict.
-Exit code: 0 PASS, 1 FAIL, 3 INCONCLUSIVE.
+`duration` is a hard cap: an action still running at the end (a torrent, a 1 GB
+pull) is stopped and logged as `cut`, which is not judged. The VM phase timeout
+is `duration` plus 30 min. It takes about 30 to 40 min (VM boot and client
+install 4 to 7 min, the personas 20 min, then collection) and prints one line
+per group, then the fleet verdict. Exit code: 0 PASS, 1 FAIL, 3 INCONCLUSIVE.
 
 Your own spec, e.g. 3 browsers started 1 min apart (so payments do not hit the
 Curvy relayer in one burst):

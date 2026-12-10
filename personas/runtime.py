@@ -116,10 +116,10 @@ def verdict(events, fail):
     fail = {**DEFAULT_FAIL, **fail}
     acts = [e for e in events if e["action"] not in ("session_drop", "session_recovered", "session_lost", "rx_stall",
                                                      "disconnect", "browser_restart")]
-    judged = [e for e in acts if e["outcome"] not in ("infra", "fallback")]
+    judged = [e for e in acts if e["outcome"] not in ("infra", "fallback", "cut")]
     failed = [e for e in judged if e["outcome"] != "ok"]
     counts = {"actions": len(judged), "failed": len(failed), "infra": sum(e["outcome"] == "infra" for e in acts),
-              "fallbacks": sum(e["outcome"] == "fallback" for e in acts),
+              "fallbacks": sum(e["outcome"] == "fallback" for e in acts), "cut": sum(e["outcome"] == "cut" for e in acts),
               "session_drops": sum(e["action"] == "session_drop" for e in events),
               "rx_stalls": sum(e["action"] == "rx_stall" for e in events)}
     reasons = []
@@ -141,9 +141,14 @@ class Ctx:
         self.cfg, self.rng, self.out, self.cdp, self.exit = cfg, rng, out, cdp, None
         self.stall_s = seconds(cfg.get("stall", "60s"))
         self.recover_s = seconds(cfg.get("recover", "120s"))
+        self.end = math.inf    # the run's end: no action may run past it
         self.raw = out / "raw"
         self.raw.mkdir(parents=True, exist_ok=True)
         self._n = 0
+
+    def cap(self, secs):
+        """An action's own limit, cut to the time left in the run."""
+        return max(1, int(min(secs, self.end - time.monotonic())))
 
     def next_index(self):
         self._n += 1
@@ -209,7 +214,7 @@ def run(name, cfg, *, duration, seed, exit_policy, out, network, cdp_port=9222):
     sequence = list(cfg.get("sequence", []))
     uses_browser = (set(cfg.get("actions", {})) | set(sequence)) & actions_mod.BROWSER_ACTIONS
     obscura = start_obscura(out, cdp_port) if uses_browser else None
-    end = time.monotonic() + duration if duration else math.inf
+    end = ctx.end = time.monotonic() + duration if duration else math.inf
     print(f"persona {name} seed={seed} duration={duration or 'forever'} exit_policy={exit_policy} out={out}",
           flush=True)
     try:
@@ -243,7 +248,8 @@ def run(name, cfg, *, duration, seed, exit_policy, out, network, cdp_port=9222):
                 except Exception as e:  # a broken action is a failed action, not a dead persona
                     outcome, metrics = "error", {"error": repr(e)}
                 detector.busy = False
-                events.emit(action, "ok" if outcome == "ok" else "fail", exit=ctx.exit, detail=outcome,
+                cut = outcome != "ok" and time.monotonic() >= end - 1  # stopped by the run's end, not judged
+                events.emit(action, "ok" if outcome == "ok" else "cut" if cut else "fail", exit=ctx.exit, detail=outcome,
                             metrics={"secs": round(time.monotonic() - t0, 1), **metrics})
                 if sequence and not todo:
                     break

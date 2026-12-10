@@ -5,6 +5,8 @@
 # as long is stalled.
 # recover: a dropped session the client does not bring back on its exit within this long is torn down (default
 # 120s); one that comes back stays up and logs session_recovered with the seconds it took. Either way the drop counts.
+# --duration is a hard cap: an action still running at the end (a torrent, a 1 GB pull) is stopped and logged as
+# `cut`, which is not judged. Per-action limits (torrent_max_s, http_1g_max_s, harness_timeout_s) still apply.
 # fail: action_fail_rate (failed / judged actions), session_drops, rx_stalls; a connect miss covered by a fallback
 # exit is not judged.
 
