@@ -93,8 +93,9 @@ peers, stalls. Fail: no progress for `stall_s`, checksum mismatch.
 - `events.jsonl`:
   `ts, client, persona, network, exit, client_version, seed, action, outcome (ok|fail|infra), metrics`.
 - Detector (thread beside the loop, polls `ctl status` and wg rx every 2 s):
-  Connected left without our disconnect; rx stalled > 60 s while an action
-  sends; connect timeout. `PreparingSafe`, funding, exit missing → `infra`.
+  Connected left without our disconnect (a drop; the session stays up if the
+  client is back on its exit within `recover`, 120 s, else it is torn down);
+  rx stalled > 60 s while an action sends; connect timeout. `PreparingSafe`, funding, exit missing → `infra`.
 - Persona verdict: events against its `fail` thresholds. Fleet verdict: PASS
   when every client passes; any `infra` makes it INCONCLUSIVE, not FAIL.
 

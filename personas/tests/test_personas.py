@@ -85,14 +85,28 @@ def connected(exit_id):
     return {"connection": {"type": "connected", "destination": exit_id}}
 
 
-def test_detector_reports_a_drop_once():
+def test_detector_reports_a_drop_once_and_gives_up_after_recover_s():
     sink = Sink()
-    d = runtime.Detector(sink, stall_s=60)
+    d = runtime.Detector(sink, stall_s=60, recover_s=120)
     d.arm("a")
     d.step(connected("a"), 1, 0)
-    d.step({"connection": {"type": "disconnected"}}, 1, 2)
-    d.step({"connection": {"type": "disconnected"}}, 1, 4)
-    assert sink.seen == ["session_drop"] and d.dropped
+    for t in range(2, 120, 2):
+        d.step({"connection": {"type": "reconnecting"}}, 1, t)
+    assert sink.seen == ["session_drop"] and not d.lost
+    d.step({"connection": {"type": "disconnected"}}, 1, 124)
+    assert sink.seen == ["session_drop", "session_lost"] and d.lost
+
+
+def test_detector_keeps_a_session_the_client_recovered_in_place():
+    sink = Sink()
+    d = runtime.Detector(sink, stall_s=60, recover_s=120)
+    d.arm("a")
+    d.step(connected("a"), 1, 0)
+    d.step({"connection": {"type": "reconnecting"}}, 1, 2)
+    d.step(connected("a"), 1, 30)
+    d.step({"connection": {"type": "reconnecting"}}, 1, 40)
+    d.step(connected("a"), 1, 44)
+    assert sink.seen == ["session_drop", "session_recovered"] * 2 and not d.lost
 
 
 def test_detector_reports_flat_rx_only_while_an_action_runs():

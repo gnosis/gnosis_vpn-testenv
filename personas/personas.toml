@@ -3,6 +3,8 @@
 # span ends, disconnect, reconnect. A sequence persona connects once, runs its sequence and stops.
 # stall: wg rx flat this long while an action runs is an rx_stall (default 60s); a torrent without progress for
 # as long is stalled.
+# recover: a dropped session the client does not bring back on its exit within this long is torn down (default
+# 120s); one that comes back stays up and logs session_recovered with the seconds it took. Either way the drop counts.
 # fail: action_fail_rate (failed / judged actions), session_drops, rx_stalls; a connect miss covered by a fallback
 # exit is not judged.
 

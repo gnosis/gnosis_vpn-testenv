@@ -71,21 +71,31 @@ class Events:
 class Detector:
     """Watches the session the loop believes is up. step() is the logic; watch() runs it every 2 s in a thread."""
 
-    def __init__(self, events, stall_s):
-        self.events, self.stall_s = events, stall_s
+    def __init__(self, events, stall_s, recover_s=120):
+        self.events, self.stall_s, self.recover_s = events, stall_s, recover_s
         self.expected = None   # exit the loop believes it is connected to
         self.busy = False      # an action is moving data
-        self.dropped = False
+        self.dropped_at = None
+        self.lost = False      # dropped and not back within recover_s: the loop tears the session down
         self.rx, self.rx_at, self.stalled = None, None, False
 
     def step(self, st, rx, now):
         if not self.expected:
             return
         seen = client.connected_to(st)
-        if st is not None and seen != self.expected and not self.dropped:
-            self.dropped = True
+        # The client reconnects in place after ping or stall failures: count the drop, keep the session if it comes back.
+        if st is not None and seen == self.expected and self.dropped_at is not None:
+            self.events.emit("session_recovered", "ok", exit=self.expected,
+                             metrics={"secs": round(now - self.dropped_at, 1)})  # report: secs p50/p95
+            self.dropped_at = None
+        elif st is not None and seen != self.expected and self.dropped_at is None and not self.lost:
+            self.dropped_at = now
             conn = (st.get("connection") or {}).get("type")
             self.events.emit("session_drop", "fail", exit=self.expected, error=f"connection {conn}, not ours")
+        elif self.dropped_at is not None and now - self.dropped_at > self.recover_s and not self.lost:
+            self.lost = True
+            self.events.emit("session_lost", "fail", exit=self.expected,
+                             error=f"not back on {self.expected} within {self.recover_s:.0f}s")
         if rx is None or rx != self.rx or not self.busy:
             self.rx, self.rx_at, self.stalled = rx, now, False
         elif now - self.rx_at > self.stall_s and not self.stalled:
@@ -93,7 +103,8 @@ class Detector:
             self.events.emit("rx_stall", "fail", exit=self.expected, error=f"wg rx flat for {self.stall_s:.0f}s")
 
     def arm(self, exit_id):
-        self.expected, self.dropped, self.rx, self.rx_at, self.stalled = exit_id, False, None, None, False
+        self.expected, self.dropped_at, self.lost = exit_id, None, False
+        self.rx, self.rx_at, self.stalled = None, None, False
 
     def watch(self, stop):
         while not stop.wait(2):
@@ -103,7 +114,8 @@ class Detector:
 def verdict(events, fail):
     """PASS / FAIL / INCONCLUSIVE from the events, against the persona's fail thresholds."""
     fail = {**DEFAULT_FAIL, **fail}
-    acts = [e for e in events if e["action"] not in ("session_drop", "rx_stall", "disconnect", "browser_restart")]
+    acts = [e for e in events if e["action"] not in ("session_drop", "session_recovered", "session_lost", "rx_stall",
+                                                     "disconnect", "browser_restart")]
     judged = [e for e in acts if e["outcome"] not in ("infra", "fallback")]
     failed = [e for e in judged if e["outcome"] != "ok"]
     counts = {"actions": len(judged), "failed": len(failed), "infra": sum(e["outcome"] == "infra" for e in acts),
@@ -128,6 +140,7 @@ class Ctx:
     def __init__(self, cfg, rng, out, cdp):
         self.cfg, self.rng, self.out, self.cdp, self.exit = cfg, rng, out, cdp, None
         self.stall_s = seconds(cfg.get("stall", "60s"))
+        self.recover_s = seconds(cfg.get("recover", "120s"))
         self.raw = out / "raw"
         self.raw.mkdir(parents=True, exist_ok=True)
         self._n = 0
@@ -190,7 +203,7 @@ def run(name, cfg, *, duration, seed, exit_policy, out, network, cdp_port=9222):
     events = Events(out / "events.jsonl", client=socket.gethostname(), persona=name, network=network, seed=seed,
                     client_version=client.version())
     ctx = Ctx(cfg, rng, out, f"ws://127.0.0.1:{cdp_port}/devtools/browser")
-    detector = Detector(events, ctx.stall_s)
+    detector = Detector(events, ctx.stall_s, ctx.recover_s)
     stop = threading.Event()
     threading.Thread(target=detector.watch, args=(stop,), daemon=True).start()
     sequence = list(cfg.get("sequence", []))
@@ -217,7 +230,7 @@ def run(name, cfg, *, duration, seed, exit_policy, out, network, cdp_port=9222):
             (ctx.raw / f"{ctx.next_index():04d}-nerdstats.json").write_text(nerd_stats)
             session_end = min(end, time.monotonic() + span(rng, cfg["session"])) if not sequence else end
             todo = list(sequence)
-            while time.monotonic() < session_end and not detector.dropped:
+            while time.monotonic() < session_end and not detector.lost:
                 action = todo.pop(0) if sequence else pick(rng, cfg["actions"])
                 if action in actions_mod.BROWSER_ACTIONS and obscura and obscura.poll() is not None:
                     # obscura can crash on a page (stack overflow seen on wikipedia); a dead browser fails every later action
