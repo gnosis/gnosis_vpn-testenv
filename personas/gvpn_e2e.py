@@ -43,6 +43,16 @@ def client_version(spec):
         return json.load(r)["channels"]["stable"]["version"]
 
 
+def cluster_access():
+    """None when kubectl may start gvpn-e2e runs, else why not: checked once, not 30 times over a stagger."""
+    try:
+        r = subprocess.run(["kubectl", "auth", "can-i", "create", "workflows.argoproj.io", "-n", "gvpn-e2e-tests"],
+                           capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return str(e)
+    return None if r.stdout.strip() == "yes" else (r.stderr.strip().splitlines() or [r.stdout.strip()])[-1]
+
+
 def command(spec, g, gvpn_e2e_run, results):
     """The gvpn-e2e-run call of one group: every VM of the group runs the same persona with the same env."""
     net = spec["network"]
@@ -119,6 +129,9 @@ def launches(spec):
 
 def run(spec_path, personas, *, gvpn_e2e_run, results, dry_run):
     spec = load_spec(spec_path, personas)
+    if not dry_run and (why := cluster_access()):
+        print(f"cannot start gvpn-e2e runs (run in the gitops dev shell, VPN on): {why}", flush=True)
+        return 2
     spec = {**spec, "client_version": client_version(spec)}
     print(f"client {spec['client_version']}", flush=True)
     results.mkdir(parents=True, exist_ok=True)

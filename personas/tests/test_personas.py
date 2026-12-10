@@ -329,3 +329,16 @@ def test_a_fleet_runs_the_newest_stable_client_unless_the_spec_names_one(monkeyp
     assert gvpn_e2e.client_version({"client_version": "stable"}) == "1.4.1"
     assert gvpn_e2e.client_version({"client_version": "snapshot"}) == "snapshot"  # pre_run resolves the channel itself
     assert gvpn_e2e.client_version({"client_version": "1.3.1"}) == "1.3.1"
+
+
+def test_a_fleet_without_cluster_access_stops_before_any_launch(tmp_path, monkeypatch):
+    import subprocess
+
+    from personas import gvpn_e2e
+
+    no = subprocess.CompletedProcess([], 1, stdout="", stderr="Install gke-gcloud-auth-plugin for use with kubectl")
+    monkeypatch.setattr(gvpn_e2e.subprocess, "run", lambda *a, **k: no)
+    monkeypatch.setattr(gvpn_e2e.subprocess, "Popen", lambda *a, **k: pytest.fail("launched without access"))
+    personas = runtime.load_personas(HERE.parent / "personas.toml")
+    spec = HERE.parent / "fleets" / "gvpn-e2e-one-each.toml"
+    assert gvpn_e2e.run(spec, personas, gvpn_e2e_run="x", results=tmp_path / "r", dry_run=False) == 2
