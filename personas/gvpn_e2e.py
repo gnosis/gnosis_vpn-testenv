@@ -16,7 +16,8 @@ REPO = Path(__file__).resolve().parent.parent
 STEP = REPO / "scripts/gvpn-e2e/persona-run.sh"
 BLOKLI = {"piz-palu-prod": "https://blokli.piz-palu.gnosisvpn.io"}
 BEGIN, END = "==PERSONA-RESULTS-BEGIN==", "==PERSONA-RESULTS-END=="
-RESULT_FILES = {"events.jsonl", "verdict.json", "results.csv", "report.md"}  # what persona-run.sh tars
+# what persona-run.sh tars; the logs are ~100 KB per 20 min, far below the guest agent's 16 MiB output cap
+RESULT_FILES = {"events.jsonl", "verdict.json", "results.csv", "report.md", "worker.log.gz", "gnosisvpn.log.gz"}
 
 
 def load_spec(path, personas):

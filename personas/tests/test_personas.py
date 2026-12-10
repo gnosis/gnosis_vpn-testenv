@@ -251,7 +251,8 @@ def test_collect_reads_each_vms_results_from_its_run_out(tmp_path):
     def run_out(verdict, events):
         buf = io.BytesIO()
         with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-            for name, data in (("verdict.json", json.dumps(verdict)), ("events.jsonl", events), ("a/../../escaped", "x")):
+            for name, data in (("verdict.json", json.dumps(verdict)), ("events.jsonl", events), ("worker.log.gz", "w"),
+                               ("a/../../escaped", "x")):
                 info = tarfile.TarInfo(name)
                 info.size = len(data.encode())
                 tar.addfile(info, io.BytesIO(data.encode()))
@@ -274,4 +275,5 @@ def test_collect_reads_each_vms_results_from_its_run_out(tmp_path):
     assert rc == 3 and "gvpn-e2e-abc/vm-0 | browser | 3 | PASS" in md
     assert "rc pre_run=100" in md and "rc no VM results" in md and "unreadable results" in md and md.count("MISSING") == 4
     assert (tmp_path / "gvpn-e2e-abc" / "vm-0" / "events.jsonl").exists()
+    assert (tmp_path / "gvpn-e2e-abc" / "vm-0" / "worker.log.gz").read_text() == "w"
     assert not (tmp_path / "gvpn-e2e-abc" / "escaped").exists()
