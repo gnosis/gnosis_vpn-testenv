@@ -27,7 +27,7 @@ module=$(pick MODULE_ADDRESS)
 
 log "packages"
 export DEBIAN_FRONTEND=noninteractive
-apt-get install -y -qq -o DPkg::Lock::Timeout=120 nix-setup-systemd git jq curl ca-certificates >/dev/null
+apt-get install -y -qq -o DPkg::Lock::Timeout=300 nix-setup-systemd git jq curl ca-certificates >/dev/null
 cat >>/etc/nix/nix.conf <<'NIX'
 experimental-features = nix-command flakes
 extra-substituters = https://gnosis-vpn-client.cachix.org https://gnosis-vpn-testenv.cachix.org https://hoprnet.cachix.org

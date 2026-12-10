@@ -16,6 +16,7 @@ REPO = Path(__file__).resolve().parent.parent
 STEP = REPO / "scripts/gvpn-e2e/persona-run.sh"
 BLOKLI = {"piz-palu-prod": "https://blokli.piz-palu.gnosisvpn.io"}
 BEGIN, END = "==PERSONA-RESULTS-BEGIN==", "==PERSONA-RESULTS-END=="
+RESULT_FILES = {"events.jsonl", "verdict.json", "results.csv", "report.md"}  # what persona-run.sh tars
 
 
 def load_spec(path, personas):
@@ -37,6 +38,9 @@ def command(spec, g, gvpn_e2e_run, results):
            "PERSONA": g["persona"], "PERSONA_DURATION": duration or "", "PERSONA_SEED": spec.get("seed", ""),
            "PERSONA_EXIT_POLICY": g.get("exit_policy", spec.get("exit_policy", "auto")),
            "TESTENV_REF": spec.get("testenv_ref", "main")}
+    # gvpn-e2e-run splits --client-env on "," and "=": such a value would shift every field after it
+    if bad := [k for k, v in env.items() if any(c in str(v) for c in ",= \t\n")]:
+        raise ValueError(f"spec values for {', '.join(bad)} contain a comma, '=' or whitespace")
     run_s = int(seconds(duration)) + 3600 if duration else 10800  # nix and the testenv shell come first
     cmd = [gvpn_e2e_run, "--run", str(STEP), "--clients", str(g.get("count", 1)),
            "--client-env", ",".join(f"{k}={v}" for k, v in env.items() if v != ""),
@@ -55,7 +59,8 @@ def results_of(run_out):
     try:  # the agent cuts long output (summary.json out_truncated): a cut block is no results, not a crash
         blob = base64.b64decode("".join(text.split(BEGIN, 1)[1].split(END, 1)[0].split()))
         with tarfile.open(fileobj=io.BytesIO(blob)) as tar:
-            return {m.name.lstrip("./"): tar.extractfile(m).read() for m in tar.getmembers() if m.isfile()}
+            return {m.name.removeprefix("./"): tar.extractfile(m).read() for m in tar.getmembers()
+                    if m.isfile() and m.name.removeprefix("./") in RESULT_FILES}
     except (ValueError, tarfile.TarError, EOFError):
         return {}
 
@@ -76,11 +81,14 @@ def collect(results, spec):
         files = results_of(vm / "results" / "run.out")
         for name, data in files.items():
             (vm / name).write_bytes(data)
-        v = json.loads(files["verdict.json"]) if "verdict.json" in files else None
-        events = [json.loads(line) for line in files.get("events.jsonl", b"").decode().splitlines() if line.strip()]
+        try:  # a half-written file makes this VM MISSING, not the whole fleet report a crash
+            v = json.loads(files["verdict.json"]) if "verdict.json" in files else None
+            events = [json.loads(line) for line in files.get("events.jsonl", b"").decode().splitlines() if line.strip()]
+            rc = failed_phase(vm / "results" / "summary.json")
+        except (ValueError, KeyError, TypeError, AttributeError) as e:
+            v, events, rc = None, [], f"unreadable results: {e!r}"[:200]
         clients.append({"guest": f"{vm.parent.name}/{vm.name}", "persona": (v or {}).get("persona", "?"),
-                        "seed": (v or {}).get("seed"), "rc": failed_phase(vm / "results" / "summary.json"),
-                        "verdict": v, "events": events})
+                        "seed": (v or {}).get("seed"), "rc": rc, "verdict": v, "events": events})
     expected = sum(g.get("count", 1) for g in spec.get("group", []))
     clients += [{"guest": "none", "persona": "?", "seed": None, "rc": "no VM results", "verdict": None, "events": []}
                 for _ in range(expected - len(clients))]
@@ -98,7 +106,8 @@ def run(spec_path, personas, *, gvpn_e2e_run, results, dry_run):
         print(" ".join(cmd), flush=True)
         if not dry_run:
             log = results / f"group-{i}-{g['persona']}.log"
-            procs.append((log, subprocess.Popen(cmd, stdout=open(log, "w"), stderr=subprocess.STDOUT)))
+            with open(log, "w") as out:
+                procs.append((log, subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT)))
     if dry_run:
         return 0
     for log, p in procs:

@@ -237,6 +237,8 @@ def test_a_gvpn_e2e_group_becomes_one_run_with_the_persona_in_its_env():
     assert env["GNOSISVPN_HOPR_BLOKLI_URL"].startswith("https://")
     assert cmd[cmd.index("--clients") + 1] == "1" and cmd[cmd.index("--lifetime") + 1] == "3h"
     assert len(gvpn_e2e.STEP.read_text()) <= 8000  # the workflow's limit per script
+    with pytest.raises(ValueError, match="TESTENV_REF"):
+        gvpn_e2e.command({**spec, "testenv_ref": "main,PERSONA=x"}, spec["group"][2], "gvpn-e2e-run", Path("res"))
 
 
 def test_collect_reads_each_vms_results_from_its_run_out(tmp_path):
@@ -249,7 +251,7 @@ def test_collect_reads_each_vms_results_from_its_run_out(tmp_path):
     def run_out(verdict, events):
         buf = io.BytesIO()
         with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-            for name, data in (("verdict.json", json.dumps(verdict)), ("events.jsonl", events)):
+            for name, data in (("verdict.json", json.dumps(verdict)), ("events.jsonl", events), ("a/../../escaped", "x")):
                 info = tarfile.TarInfo(name)
                 info.size = len(data.encode())
                 tar.addfile(info, io.BytesIO(data.encode()))
@@ -257,16 +259,19 @@ def test_collect_reads_each_vms_results_from_its_run_out(tmp_path):
 
     ev = json.dumps({"ts": "t", "client": "vm", "persona": "browser", "exit": "x", "action": "browse",
                      "outcome": "ok", "metrics": {"load_ms": 900}}) + "\n"
-    for i, (label, text) in enumerate([("PASS", None), (None, "cut off, no block")]):
+    half_written = '{"phases": {"run"'
+    for i, (label, text, summary) in enumerate([("PASS", None, None), (None, "cut off, no block", None),
+                                                ("PASS", None, half_written)]):
         d = tmp_path / "gvpn-e2e-abc" / f"vm-{i}" / "results"
         d.mkdir(parents=True)
         (d / "run.out").write_text(text or run_out({"persona": "browser", "verdict": label, "seed": 3, "counts": {}}, ev))
-        (d / "summary.json").write_text(json.dumps({"phases": {"run": {"exit": 0 if label else 1}}}))
+        (d / "summary.json").write_text(summary or json.dumps({"phases": {"run": {"exit": 0 if label else 1}}}))
     (tmp_path / "gvpn-e2e-def" / "vm-0" / "results").mkdir(parents=True)  # pre_run failed: no run.out
     (tmp_path / "gvpn-e2e-def" / "vm-0" / "results" / "summary.json").write_text(
         json.dumps({"phases": {"pre_run": {"exit": 100}, "run": {"exit": "skipped"}}}))
-    rc = gvpn_e2e.collect(tmp_path, {"network": "t", "group": [{"persona": "browser", "count": 4}]})
+    rc = gvpn_e2e.collect(tmp_path, {"network": "t", "group": [{"persona": "browser", "count": 5}]})
     md = (tmp_path / "fleet-report.md").read_text()
     assert rc == 3 and "gvpn-e2e-abc/vm-0 | browser | 3 | PASS" in md
-    assert "rc pre_run=100" in md and "rc no VM results" in md and md.count("MISSING") == 3
+    assert "rc pre_run=100" in md and "rc no VM results" in md and "unreadable results" in md and md.count("MISSING") == 4
     assert (tmp_path / "gvpn-e2e-abc" / "vm-0" / "events.jsonl").exists()
+    assert not (tmp_path / "gvpn-e2e-abc" / "escaped").exists()
