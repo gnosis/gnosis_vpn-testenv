@@ -36,24 +36,92 @@ The client is driven through `gnosis_vpn-ctl -o json` (`GVPN_CTL` overrides the
 command); the detector reads `wg0_gnosisvpn`'s rx counter (`WG_IFACE`). The
 machine's whole traffic goes through the tunnel while a persona runs.
 
-On the gitops gvpn-e2e workflow (Proxmox DynamicVMs; runner access and VPN
-needed, see gitops `docs/dynamic-vms/gvpn-e2e-guide.md`), a fleet spec runs as
-one `gvpn-e2e-run` per group, in parallel. With `stagger = "1m"` in the spec it
-runs one `gvpn-e2e-run` per client instead, started that far apart, so payments
-do not hit the Curvy relayer in one burst (VM boot time still varies the real
-spacing):
+## Run a fleet on gvpn-e2e (Proxmox)
+
+A fleet spec (`personas/fleets/*.toml`) runs on the hoprnet/gitops gvpn-e2e
+workflow: one fresh Proxmox VM per client, the client installed by the
+workflow, an identity from its pool (36 on piz-palu-prod), the persona cloned
+from `testenv_ref`. Gitops background: `docs/dynamic-vms/gvpn-e2e-guide.md`.
+
+### Setup (once)
+
+1. Your Google address is in `runners` in gitops
+   `argocd/apps/gvpn-e2e-tests/values-prod.yaml`.
+2. hoprnet/gitops is checked out next to this repo (`../gitops`): the fleet
+   calls `../gitops/scripts/gvpn-e2e-run` (`--gvpn-e2e-run` to point elsewhere).
+3. The VPN (Headscale) is up; on Linux, `tailscale up --accept-routes`.
+4. In the gitops dev shell (`kubectl`, `jq`, `gcloud` with
+   `gke-gcloud-auth-plugin`):
 
 ```sh
-python3 -m personas gvpn-e2e personas/fleets/gvpn-e2e-one-each.toml   # --dry-run prints the calls
-python3 -m personas collect fleet-runs/gvpn-e2e-<ts> personas/fleets/gvpn-e2e-one-each.toml   # redo the report
+cd ../gitops && nix develop
+gcloud auth login
+gcloud container clusters get-credentials gke-prod --region europe-west3 --project hopr-prod --internal-ip
+kubectl auth can-i create workflows.argoproj.io -n gvpn-e2e-tests   # yes
+gcloud storage ls gs://hoprnet-gvpn-e2e-logs-prod/ >/dev/null       # results are copied from here
 ```
 
+### Run 3 clients, 20 min
+
+`fleets/gvpn-e2e-one-each.toml` is one VM each of `basic-quick`, `browser` and
+`downloader`. The VMs clone `testenv_ref`, so it must be pushed. From the
+testenv root, in the gitops dev shell:
+
+```sh
+python3 -m personas gvpn-e2e personas/fleets/gvpn-e2e-one-each.toml --dry-run   # prints the 3 gvpn-e2e-run calls
+python3 -m personas gvpn-e2e personas/fleets/gvpn-e2e-one-each.toml
+```
+
+It takes about 30 to 40 min (VM boot and client install 4 to 7 min, the
+personas 20 min, then collection) and prints one line per group, then the
+fleet verdict. Exit code: 0 PASS, 1 FAIL, 3 INCONCLUSIVE.
+
+Your own spec, e.g. 3 browsers started 1 min apart (so payments do not hit the
+Curvy relayer in one burst):
+
+```toml
+network     = "piz-palu-prod"
+duration    = "20m"
+seed        = 1
+testenv_ref = "em/personas-proxmox"   # a pushed branch or tag
+stagger     = "1m"                     # one gvpn-e2e-run per client; omit for one per group
+
+[[group]]
+persona = "browser"
+count   = 3
+```
+
+Per group (or spec): `exit_policy`, `duration`; per spec: `client_version`,
+`blokli_url`.
+
+### Results
+
+`fleet-runs/gvpn-e2e-<ts>/` (`--results` to change):
+
+- `fleet-report.md`, `fleet.csv`, `fleet-verdict.json`: per client verdict,
+  actions, exits.
+- `NN-group-<i>-<persona>.log`: the `gvpn-e2e-run` output of that group.
+- `<workflow>/vm-<i>/`: the persona's files (above) plus the client's
+  `worker.log.gz` and `gnosisvpn.log.gz`.
+
+`python3 -m personas collect fleet-runs/gvpn-e2e-<ts> <spec>` redoes the report.
+
 Each VM runs `scripts/gvpn-e2e/persona-run.sh`: it puts the claimed identity in
-the client's layout, starts the client as `gvpn`, clones `testenv_ref` (pushed)
-and runs the persona; it prints the results at the end of its stdout, which the
-workflow stores. The results dir gets `fleet-report.md`, `fleet.csv`,
-`fleet-verdict.json` and per VM `<workflow>/vm-<i>/` with the persona's files.
-Every VM of a group runs the same persona; the seed differs by host name. The
-results also carry the client's `worker.log.gz` and `gnosisvpn.log.gz`.
+the client's layout, starts the client as `gvpn`, clones `testenv_ref` and runs
+the persona; the results come back as a tar at the end of its stdout. Every VM
+of a group runs the same persona; the seed differs by host name.
+
+### Watch, stop, debug
+
+```sh
+kubectl -n gvpn-e2e-tests get workflows
+kubectl -n gvpn-e2e-tests patch workflow <name> --type merge -p '{"spec":{"shutdown":"Stop"}}'   # never Terminate
+kubectl -n gvpn-e2e-tests logs -l workflows.argoproj.io/workflow=<name> --all-containers --prefix
+```
+
+The pods of a run are deleted 10 min after it ends: read the logs before.
+A group log with `could not copy gs://...` means the run failed before any VM
+had logs; the `bootstrap` pod log says why (e.g. `ssh key: ssh-keygen is not in
+the image` until the gitops fix for Proxmox-only runs is merged).
 
 `just test-scripts` runs the offline tests (`personas/tests`, a fake ctl).
