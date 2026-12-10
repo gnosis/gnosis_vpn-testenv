@@ -79,7 +79,8 @@ log "report (exit $rc)"
 cat "$out/report.md" 2>/dev/null || echo "no report"
 # A fresh VM: the whole worker and root service logs are this run's, and explain a drop or stall the events only count
 { zcat -f "$H"/.local/state/gnosisvpn/worker.log* 2>/dev/null || true; } | gzip >"$out/worker.log.gz"
-gzip -c /var/log/gnosisvpn/gnosisvpn.log >"$out/gnosisvpn.log.gz" 2>/dev/null || true
+# the root log is rotated (SIGHUP) during a run: take the rotated parts too
+{ zcat -f /var/log/gnosisvpn/gnosisvpn.log* 2>/dev/null || true; } | gzip >"$out/gnosisvpn.log.gz"
 echo "==PERSONA-RESULTS-BEGIN=="
 tar czf - -C "$out" --ignore-failed-read events.jsonl verdict.json results.csv report.md worker.log.gz gnosisvpn.log.gz 2>/dev/null |
     base64 -w 120
