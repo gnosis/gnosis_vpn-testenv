@@ -93,8 +93,10 @@ persona = "browser"
 count   = 3
 ```
 
-Per group (or spec): `exit_policy`, `duration`; per spec: `client_version`,
-`blokli_url`.
+Per group (or spec): `exit_policy`, `duration`; per spec: `blokli_url` and
+`client_version`: `stable` (default: the newest release from the download
+manifest, resolved when the fleet starts), `snapshot`, `experimental` or a
+release such as `1.4.1`.
 
 ### Results
 

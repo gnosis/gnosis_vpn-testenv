@@ -315,3 +315,17 @@ def test_collect_reads_each_vms_results_from_its_run_out(tmp_path):
     assert (tmp_path / "gvpn-e2e-abc" / "vm-0" / "events.jsonl").exists()
     assert (tmp_path / "gvpn-e2e-abc" / "vm-0" / "worker.log.gz").read_text() == "w"
     assert not (tmp_path / "gvpn-e2e-abc" / "escaped").exists()
+
+
+def test_a_fleet_runs_the_newest_stable_client_unless_the_spec_names_one(monkeypatch):
+    import io
+
+    from personas import gvpn_e2e
+
+    manifest = {"channels": {"stable": {"version": "1.4.1"}, "snapshot": {"version": "1.3.2-0.1"}}}
+    monkeypatch.setattr(gvpn_e2e.urllib.request, "urlopen",
+                        lambda url, timeout: io.BytesIO(json.dumps(manifest).encode()))
+    assert gvpn_e2e.client_version({}) == "1.4.1"
+    assert gvpn_e2e.client_version({"client_version": "stable"}) == "1.4.1"
+    assert gvpn_e2e.client_version({"client_version": "snapshot"}) == "snapshot"  # pre_run resolves the channel itself
+    assert gvpn_e2e.client_version({"client_version": "1.3.1"}) == "1.3.1"

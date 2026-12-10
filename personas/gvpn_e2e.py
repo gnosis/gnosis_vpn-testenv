@@ -8,6 +8,7 @@ import subprocess
 import tarfile
 import time
 import tomllib
+import urllib.request
 from pathlib import Path
 
 from . import report
@@ -16,6 +17,7 @@ from .runtime import seconds
 REPO = Path(__file__).resolve().parent.parent
 STEP = REPO / "scripts/gvpn-e2e/persona-run.sh"
 BLOKLI = {"piz-palu-prod": "https://blokli.piz-palu.gnosisvpn.io"}
+MANIFEST = "https://download.gnosisvpn.io/manifests/linux-amd64.json"
 BEGIN, END = "==PERSONA-RESULTS-BEGIN==", "==PERSONA-RESULTS-END=="
 # what persona-run.sh tars; the logs are ~100 KB per 20 min, far below the guest agent's 16 MiB output cap
 RESULT_FILES = {"events.jsonl", "verdict.json", "results.csv", "report.md", "worker.log.gz", "gnosisvpn.log.gz"}
@@ -30,6 +32,15 @@ def load_spec(path, personas):
         if g.get("persona") not in personas:
             raise ValueError(f"unknown persona {g.get('persona')!r}; known: {', '.join(personas)}")
     return spec
+
+
+def client_version(spec):
+    """The spec's client_version; `stable` (the default) becomes the newest release, so the workflow's pinned default never applies."""
+    v = spec.get("client_version", "stable")
+    if v != "stable":
+        return v
+    with urllib.request.urlopen(MANIFEST, timeout=30) as r:
+        return json.load(r)["channels"]["stable"]["version"]
 
 
 def command(spec, g, gvpn_e2e_run, results):
@@ -108,6 +119,8 @@ def launches(spec):
 
 def run(spec_path, personas, *, gvpn_e2e_run, results, dry_run):
     spec = load_spec(spec_path, personas)
+    spec = {**spec, "client_version": client_version(spec)}
+    print(f"client {spec['client_version']}", flush=True)
     results.mkdir(parents=True, exist_ok=True)
     # stagger = "1m": clients start one after another, not in one burst on the payment relayer
     stagger = seconds(spec["stagger"]) if spec.get("stagger") else 0
