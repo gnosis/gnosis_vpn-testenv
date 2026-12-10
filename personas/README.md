@@ -38,7 +38,10 @@ machine's whole traffic goes through the tunnel while a persona runs.
 
 On the gitops gvpn-e2e workflow (Proxmox DynamicVMs; runner access and VPN
 needed, see gitops `docs/dynamic-vms/gvpn-e2e-guide.md`), a fleet spec runs as
-one `gvpn-e2e-run` per group, in parallel:
+one `gvpn-e2e-run` per group, in parallel. With `stagger = "1m"` in the spec it
+runs one `gvpn-e2e-run` per client instead, started that far apart, so payments
+do not hit the Curvy relayer in one burst (VM boot time still varies the real
+spacing):
 
 ```sh
 python3 -m personas gvpn-e2e personas/fleets/gvpn-e2e-one-each.toml   # --dry-run prints the calls
@@ -50,6 +53,7 @@ the client's layout, starts the client as `gvpn`, clones `testenv_ref` (pushed)
 and runs the persona; it prints the results at the end of its stdout, which the
 workflow stores. The results dir gets `fleet-report.md`, `fleet.csv`,
 `fleet-verdict.json` and per VM `<workflow>/vm-<i>/` with the persona's files.
-Every VM of a group runs the same persona; the seed differs by host name.
+Every VM of a group runs the same persona; the seed differs by host name. The
+results also carry the client's `worker.log.gz` and `gnosisvpn.log.gz`.
 
 `just test-scripts` runs the offline tests (`personas/tests`, a fake ctl).

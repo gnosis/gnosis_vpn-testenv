@@ -237,6 +237,9 @@ def test_a_gvpn_e2e_group_becomes_one_run_with_the_persona_in_its_env():
     assert env["GNOSISVPN_HOPR_BLOKLI_URL"].startswith("https://")
     assert cmd[cmd.index("--clients") + 1] == "1" and cmd[cmd.index("--lifetime") + 1] == "3h"
     assert len(gvpn_e2e.STEP.read_text()) <= 8000  # the workflow's limit per script
+    assert [len(gvpn_e2e.launches(spec)), len(gvpn_e2e.launches({**spec, "stagger": "1m"}))] == [3, 3]
+    mix = {**spec, "stagger": "15s", "group": [{"persona": "browser", "count": 3}, {"persona": "basic"}]}
+    assert [(i, g["count"]) for i, g in gvpn_e2e.launches(mix)] == [(0, 1), (0, 1), (0, 1), (1, 1)]
     with pytest.raises(ValueError, match="TESTENV_REF"):
         gvpn_e2e.command({**spec, "testenv_ref": "main,PERSONA=x"}, spec["group"][2], "gvpn-e2e-run", Path("res"))
 

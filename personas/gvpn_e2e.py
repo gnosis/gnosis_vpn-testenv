@@ -6,6 +6,7 @@ import json
 import math
 import subprocess
 import tarfile
+import time
 import tomllib
 from pathlib import Path
 
@@ -98,15 +99,26 @@ def collect(results, spec):
     return {"PASS": 0, "FAIL": 1}.get(label, 3)
 
 
+def launches(spec):
+    """(group index, group) per gvpn-e2e-run: one per group, or with `stagger` one per client (count 1)."""
+    if not spec.get("stagger"):
+        return list(enumerate(spec["group"]))
+    return [(i, {**g, "count": 1}) for i, g in enumerate(spec["group"]) for _ in range(g.get("count", 1))]
+
+
 def run(spec_path, personas, *, gvpn_e2e_run, results, dry_run):
     spec = load_spec(spec_path, personas)
     results.mkdir(parents=True, exist_ok=True)
+    # stagger = "1m": clients start one after another, not in one burst on the payment relayer
+    stagger = seconds(spec["stagger"]) if spec.get("stagger") else 0
     procs = []
-    for i, g in enumerate(spec["group"]):
+    for n, (i, g) in enumerate(launches(spec)):
+        if stagger and n and not dry_run:
+            time.sleep(stagger)
         cmd = command(spec, g, gvpn_e2e_run, results)
         print(" ".join(cmd), flush=True)
         if not dry_run:
-            log = results / f"group-{i}-{g['persona']}.log"
+            log = results / f"{n:02d}-group-{i}-{g['persona']}.log"
             with open(log, "w") as out:
                 procs.append((log, subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT)))
     if dry_run:

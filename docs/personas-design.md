@@ -105,6 +105,7 @@ network        = "piz-palu-prod"
 duration       = "45m"          # omit: always-on (#44 systemd)
 seed           = 1207           # client i gets hash(seed, i): any failure replays
 exit_policy    = "auto"         # auto: the app's pick (pile-up is real) | spread: round-robin over ranked | <exit id>
+stagger        = "1m"           # omit: all clients at once; a burst of 15 failed on the Curvy relayer
 client_version = "1.3.1"
 
 [[group]]
