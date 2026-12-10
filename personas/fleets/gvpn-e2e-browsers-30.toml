@@ -1,0 +1,10 @@
+# 30 browsers on the app's Auto exit, 10 min, one gvpn-e2e-run per client started 15 s apart.
+network     = "piz-palu-prod"
+duration    = "10m"
+seed        = 30
+testenv_ref = "em/personas-proxmox"
+stagger     = "15s"
+
+[[group]]
+persona = "browser"
+count   = 30
