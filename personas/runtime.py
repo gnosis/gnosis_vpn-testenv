@@ -175,11 +175,12 @@ def start_obscura(out, port):
     return p
 
 
-def connect_auto(events, policy, cfg):
+def connect_auto(events, policy, cfg, end=math.inf):
     """Connects as a user would: the policy's exit, or Auto's pick falling back to the next ranked one."""
+    left = lambda secs: max(1, int(min(secs, end - time.monotonic())))  # noqa: E731
     ready = cfg.get("dest_ready_timeout_s", 180)
     if policy == "auto" or policy.startswith("spread:"):
-        client.wait_for(lambda st: client.ranked_exits(st), ready)
+        client.wait_for(lambda st: client.ranked_exits(st), left(ready))
         ranked = [e["id"] for e in client.ranked_exits(client.status())]
         if policy.startswith("spread:") and ranked:  # client i of a fleet starts at rank i, so a group spreads out
             k = int(policy.split(":")[1]) % len(ranked)
@@ -191,10 +192,13 @@ def connect_auto(events, policy, cfg):
     else:
         candidates = [policy]
     for i, exit_id in enumerate(candidates):
+        if time.monotonic() >= end:
+            return None
         t0 = time.monotonic()
-        ok, reason = client.connect(exit_id, ready, cfg.get("connect_timeout_s", 150))
+        ok, reason = client.connect(exit_id, left(ready), left(cfg.get("connect_timeout_s", 150)))
         # a miss that the next ranked exit covers is reported, not judged: a user would just try the next one
-        missed = "fallback" if i + 1 < len(candidates) else "fail"
+        cut = time.monotonic() >= end - 1
+        missed = "cut" if cut else "fallback" if i + 1 < len(candidates) else "fail"
         events.emit("connect", "ok" if ok else missed, exit=exit_id,
                     metrics={"secs": round(time.monotonic() - t0, 1)}, **({} if ok else {"error": reason}))
         if ok:
@@ -223,11 +227,11 @@ def run(name, cfg, *, duration, seed, exit_policy, out, network, cdp_port=9222):
                 events.emit("preflight", "infra", error=f"worker not running: {client.run_mode(client.status())}")
                 time.sleep(60)
                 continue
-            ctx.exit = connect_auto(events, exit_policy, cfg)
+            ctx.exit = connect_auto(events, exit_policy, cfg, end)
             if not ctx.exit:
                 if sequence:
                     break
-                time.sleep(span(rng, cfg.get("think", ["30s", "60s"])))
+                time.sleep(max(0, min(span(rng, cfg.get("think", ["30s", "60s"])), end - time.monotonic())))
                 continue
             detector.arm(ctx.exit)
             time.sleep(cfg.get("settle_s", 15))  # SURBs have to reach the exit before the tunnel is usable

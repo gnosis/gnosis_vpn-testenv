@@ -209,6 +209,23 @@ def test_spread_starts_client_i_at_rank_i(fake_client, tmp_path, monkeypatch):
     assert runtime.connect_auto(events, "spread:4", cfg) == "b"
 
 
+def test_connects_stop_at_the_run_end_and_a_cut_one_is_not_judged(fake_client, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_CTL_EXITS", "a,b,c")
+    now, calls = [0.0], []
+    monkeypatch.setattr(runtime.time, "monotonic", lambda: now[0])
+
+    def slow_miss(exit_id, ready, timeout):
+        calls.append((exit_id, ready, timeout))
+        now[0] += 150
+        return False, "connect timeout"
+
+    monkeypatch.setattr(runtime.client, "connect", slow_miss)
+    events = runtime.Events(tmp_path / "events.jsonl")
+    assert runtime.connect_auto(events, "auto", {}, end=100) is None
+    assert calls == [("a", 100, 100)]
+    assert [json.loads(l)["outcome"] for l in (tmp_path / "events.jsonl").read_text().splitlines()] == ["cut"]
+
+
 def test_a_dead_browser_is_restarted_and_not_judged(fake_client, tmp_path, monkeypatch):
     class Proc:
         def __init__(self, rc):
