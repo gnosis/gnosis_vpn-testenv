@@ -39,9 +39,9 @@ machine's whole traffic goes through the tunnel while a persona runs.
 ## Run a fleet on gvpn-e2e (Proxmox)
 
 A fleet spec (`personas/fleets/*.toml`) runs on the hoprnet/gitops gvpn-e2e
-workflow: one fresh Proxmox VM per client, the client installed by the
-workflow, an identity from its pool (36 on piz-palu-prod), the persona cloned
-from `testenv_ref`. Gitops background: `docs/dynamic-vms/gvpn-e2e-guide.md`.
+workflow: one fresh Proxmox VM per client, the client installed by the workflow,
+an identity from its pool (36 on piz-palu-prod), the persona cloned from
+`testenv_ref`. Gitops background: `docs/dynamic-vms/gvpn-e2e-guide.md`.
 
 ### Setup (once)
 
@@ -72,9 +72,9 @@ python3 -m personas gvpn-e2e personas/fleets/gvpn-e2e-one-each.toml --dry-run   
 python3 -m personas gvpn-e2e personas/fleets/gvpn-e2e-one-each.toml
 ```
 
-It takes about 30 to 40 min (VM boot and client install 4 to 7 min, the
-personas 20 min, then collection) and prints one line per group, then the
-fleet verdict. Exit code: 0 PASS, 1 FAIL, 3 INCONCLUSIVE.
+It takes about 30 to 40 min (VM boot and client install 4 to 7 min, the personas
+20 min, then collection) and prints one line per group, then the fleet verdict.
+Exit code: 0 PASS, 1 FAIL, 3 INCONCLUSIVE.
 
 Your own spec, e.g. 3 browsers started 1 min apart (so payments do not hit the
 Curvy relayer in one burst):
@@ -119,9 +119,8 @@ kubectl -n gvpn-e2e-tests patch workflow <name> --type merge -p '{"spec":{"shutd
 kubectl -n gvpn-e2e-tests logs -l workflows.argoproj.io/workflow=<name> --all-containers --prefix
 ```
 
-The pods of a run are deleted 10 min after it ends: read the logs before.
-A group log with `could not copy gs://...` means the run failed before any VM
-had logs; the `bootstrap` pod log says why (e.g. `ssh key: ssh-keygen is not in
-the image` until the gitops fix for Proxmox-only runs is merged).
+The pods of a run are deleted 10 min after it ends: read the logs before. A
+group log with `could not copy gs://...` means the run failed before any VM had
+logs; the `bootstrap` pod log says why.
 
 `just test-scripts` runs the offline tests (`personas/tests`, a fake ctl).
