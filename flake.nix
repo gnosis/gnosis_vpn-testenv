@@ -39,6 +39,8 @@
             programs.shellcheck.external-sources = true;
             programs.shellcheck.source-path = "SCRIPTDIR";
 
+            programs.rustfmt.enable = true;
+
             programs.shfmt.enable = true;
             programs.shfmt.indent_size = 4; # every script here is 4-space; the module default is 2
             # `-s` rewrites "\$X" and "\\" into single quotes, which shellcheck then flags
@@ -69,6 +71,10 @@
                 opentelemetry-collector
                 victoriametrics
                 wireguard-tools
+                # tools/fleet-tui
+                cargo
+                rustc
+                clippy
                 config.treefmt.build.wrapper
               ]
               ++ pkgs.lib.attrValues config.treefmt.build.programs;
