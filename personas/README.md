@@ -93,6 +93,9 @@ persona = "browser"
 count   = 3
 ```
 
+After the persona, the client stays up for `linger` (spec key, default `120s`)
+before the VM is deleted, so the exits can settle its PIX deposits.
+
 Per group (or spec): `exit_policy`, `duration`; per spec: `blokli_url` and
 `client_version`: `stable` (default: the newest release from the download
 manifest, resolved when the fleet starts), `snapshot`, `experimental` or a

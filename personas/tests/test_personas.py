@@ -359,3 +359,15 @@ def test_a_fleet_without_cluster_access_stops_before_any_launch(tmp_path, monkey
     personas = runtime.load_personas(HERE.parent / "personas.toml")
     spec = HERE.parent / "fleets" / "gvpn-e2e-one-each.toml"
     assert gvpn_e2e.run(spec, personas, gvpn_e2e_run="x", results=tmp_path / "r", dry_run=False) == 2
+
+
+def test_a_fleet_keeps_the_client_up_after_the_persona_so_the_exits_settle():
+    from personas import gvpn_e2e
+
+    spec = {"network": "piz-palu-prod", "duration": "10m", "linger": "90s"}
+    cmd = gvpn_e2e.command(spec, {"persona": "browser", "count": 2}, "x", Path("r"))
+    env = cmd[cmd.index("--client-env") + 1]
+    assert "PERSONA_LINGER_S=90" in env.split(",")
+    assert cmd[cmd.index("--phase-timeout") + 1] == str(600 + 1800 + 90)
+    default = gvpn_e2e.command({**spec, "linger": ""}, {"persona": "browser"}, "x", Path("r"))
+    assert "PERSONA_LINGER" not in default[default.index("--client-env") + 1]  # persona-run.sh then waits 120 s

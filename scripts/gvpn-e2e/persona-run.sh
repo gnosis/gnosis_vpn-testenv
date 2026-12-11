@@ -1,6 +1,6 @@
 #!/bin/bash
 # `run` script of the gitops gvpn-e2e workflow (Proxmox DynamicVMs): one persona against the client pre_run installed.
-# Settings come as --client-env (exported before every phase): PERSONA, PERSONA_DURATION, PERSONA_SEED, PERSONA_EXIT_POLICY,
+# Settings come as --client-env (exported before every phase): PERSONA, PERSONA_DURATION, PERSONA_SEED, PERSONA_EXIT_POLICY, PERSONA_LINGER_S,
 # TESTENV_REF, GNOSISVPN_NETWORK. Stdout ends with the results as base64 tar.gz between markers (`personas collect` reads them).
 set -euo pipefail
 : "${PERSONA:?}" "${GNOSISVPN_NETWORK:?}"
@@ -74,6 +74,12 @@ log "persona $PERSONA seed $seed"
 rc=0
 (cd "$src" && as_u env TORRENT_WORK_DIR="$H/torrent" nix develop --accept-flake-config -c bash -c \
     '(cd e2e && npm ci --omit=dev --silent) && exec python3 -m personas run "$@"' _ "$PERSONA" "${args[@]}") || rc=$?
+
+# The exits settle this client's PIX deposits while it is still up; the VM is deleted right after this script
+linger=${PERSONA_LINGER_S:-120}
+[[ "$linger" =~ ^[0-9]+$ ]] || linger=120
+log "linger ${linger}s"
+sleep "$linger"
 
 log "report (exit $rc)"
 cat "$out/report.md" 2>/dev/null || echo "no report"
