@@ -24,7 +24,7 @@ def harness(ctx, name, **env):
     full_env = {**os.environ, "EXIT": ctx.exit, "OUTFILE": str(out), "CDP": ctx.cdp, "PING_TARGETS": "", **env}
     try:
         r = subprocess.run(["node", str(E2E / "harness.mjs")], env=full_env, capture_output=True, text=True,
-                           timeout=ctx.cfg.get("harness_timeout_s", 1800))
+                           timeout=ctx.cap(ctx.cfg.get("harness_timeout_s", 1800)))
         log = r.stdout + r.stderr
     except subprocess.TimeoutExpired:
         log = "harness timed out"
@@ -83,13 +83,13 @@ def curl_download(url, max_time):
 
 
 def http_1g(ctx):
-    return curl_download(URL_1G, ctx.cfg.get("http_1g_max_s", 1800))
+    return curl_download(URL_1G, ctx.cap(ctx.cfg.get("http_1g_max_s", 1800)))
 
 
 def http_parallel(ctx):
-    n = ctx.cfg.get("parallel", 4)
+    n, max_s = ctx.cfg.get("parallel", 4), ctx.cap(ctx.cfg.get("http_parallel_max_s", 900))
     with ThreadPoolExecutor(n) as pool:
-        runs = list(pool.map(lambda _: curl_download(URL_100M, ctx.cfg.get("http_parallel_max_s", 900)), range(n)))
+        runs = list(pool.map(lambda _: curl_download(URL_100M, max_s), range(n)))
     bad = [o for o, _ in runs if o != "ok"]
     return (bad[0] if bad else "ok"), {"transfers": n, "mbps_total": round(sum(m["mbps"] for _, m in runs), 2),
                                        "mbps_each": [m["mbps"] for _, m in runs], "outcomes": [o for o, _ in runs]}
@@ -134,7 +134,7 @@ def torrent(ctx):
            f"{base}/{name}.torrent"]
     t0, rates, peers, timed_out = time.monotonic(), [], [], False
     with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as p:
-        cap = ctx.cfg.get("torrent_max_s", 3600)
+        cap = ctx.cap(ctx.cfg.get("torrent_max_s", 3600))
         for line in p.stdout:
             m = SUMMARY.search(line)
             if m:
@@ -173,7 +173,7 @@ def tour(ctx):
     for i in range(ctx.cfg.get("download_runs", 1 if ctx.cfg.get("quick") else 3)):
         if i:
             time.sleep(15)
-        left = int(deadline - time.monotonic())
+        left = ctx.cap(int(deadline - time.monotonic()))
         downloads.append(curl_download(URL_100M, left) if left > 10 else ("window-exhausted", {}))
     navs = rec.get("navigations") or []
     reasons = [rec["fatal_error"]] if rec.get("fatal_error") else [

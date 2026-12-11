@@ -71,21 +71,31 @@ class Events:
 class Detector:
     """Watches the session the loop believes is up. step() is the logic; watch() runs it every 2 s in a thread."""
 
-    def __init__(self, events, stall_s):
-        self.events, self.stall_s = events, stall_s
+    def __init__(self, events, stall_s, recover_s=120):
+        self.events, self.stall_s, self.recover_s = events, stall_s, recover_s
         self.expected = None   # exit the loop believes it is connected to
         self.busy = False      # an action is moving data
-        self.dropped = False
+        self.dropped_at = None
+        self.lost = False      # dropped and not back within recover_s: the loop tears the session down
         self.rx, self.rx_at, self.stalled = None, None, False
 
     def step(self, st, rx, now):
         if not self.expected:
             return
         seen = client.connected_to(st)
-        if st is not None and seen != self.expected and not self.dropped:
-            self.dropped = True
+        # The client reconnects in place after ping or stall failures: count the drop, keep the session if it comes back.
+        if st is not None and seen == self.expected and self.dropped_at is not None:
+            self.events.emit("session_recovered", "ok", exit=self.expected,
+                             metrics={"secs": round(now - self.dropped_at, 1)})  # report: secs p50/p95
+            self.dropped_at = None
+        elif st is not None and seen != self.expected and self.dropped_at is None and not self.lost:
+            self.dropped_at = now
             conn = (st.get("connection") or {}).get("type")
             self.events.emit("session_drop", "fail", exit=self.expected, error=f"connection {conn}, not ours")
+        elif self.dropped_at is not None and now - self.dropped_at > self.recover_s and not self.lost:
+            self.lost = True
+            self.events.emit("session_lost", "fail", exit=self.expected,
+                             error=f"not back on {self.expected} within {self.recover_s:.0f}s")
         if rx is None or rx != self.rx or not self.busy:
             self.rx, self.rx_at, self.stalled = rx, now, False
         elif now - self.rx_at > self.stall_s and not self.stalled:
@@ -93,7 +103,8 @@ class Detector:
             self.events.emit("rx_stall", "fail", exit=self.expected, error=f"wg rx flat for {self.stall_s:.0f}s")
 
     def arm(self, exit_id):
-        self.expected, self.dropped, self.rx, self.rx_at, self.stalled = exit_id, False, None, None, False
+        self.expected, self.dropped_at, self.lost = exit_id, None, False
+        self.rx, self.rx_at, self.stalled = None, None, False
 
     def watch(self, stop):
         while not stop.wait(2):
@@ -103,11 +114,12 @@ class Detector:
 def verdict(events, fail):
     """PASS / FAIL / INCONCLUSIVE from the events, against the persona's fail thresholds."""
     fail = {**DEFAULT_FAIL, **fail}
-    acts = [e for e in events if e["action"] not in ("session_drop", "rx_stall", "disconnect", "browser_restart")]
-    judged = [e for e in acts if e["outcome"] not in ("infra", "fallback")]
+    acts = [e for e in events if e["action"] not in ("session_drop", "session_recovered", "session_lost", "rx_stall",
+                                                     "disconnect", "browser_restart")]
+    judged = [e for e in acts if e["outcome"] not in ("infra", "fallback", "cut")]
     failed = [e for e in judged if e["outcome"] != "ok"]
     counts = {"actions": len(judged), "failed": len(failed), "infra": sum(e["outcome"] == "infra" for e in acts),
-              "fallbacks": sum(e["outcome"] == "fallback" for e in acts),
+              "fallbacks": sum(e["outcome"] == "fallback" for e in acts), "cut": sum(e["outcome"] == "cut" for e in acts),
               "session_drops": sum(e["action"] == "session_drop" for e in events),
               "rx_stalls": sum(e["action"] == "rx_stall" for e in events)}
     reasons = []
@@ -128,9 +140,15 @@ class Ctx:
     def __init__(self, cfg, rng, out, cdp):
         self.cfg, self.rng, self.out, self.cdp, self.exit = cfg, rng, out, cdp, None
         self.stall_s = seconds(cfg.get("stall", "60s"))
+        self.recover_s = seconds(cfg.get("recover", "120s"))
+        self.end = math.inf    # the run's end: no action may run past it
         self.raw = out / "raw"
         self.raw.mkdir(parents=True, exist_ok=True)
         self._n = 0
+
+    def cap(self, secs):
+        """An action's own limit, cut to the time left in the run."""
+        return max(1, int(min(secs, self.end - time.monotonic())))
 
     def next_index(self):
         self._n += 1
@@ -157,11 +175,12 @@ def start_obscura(out, port):
     return p
 
 
-def connect_auto(events, policy, cfg):
+def connect_auto(events, policy, cfg, end=math.inf):
     """Connects as a user would: the policy's exit, or Auto's pick falling back to the next ranked one."""
+    left = lambda secs: max(1, int(min(secs, end - time.monotonic())))  # noqa: E731
     ready = cfg.get("dest_ready_timeout_s", 180)
     if policy == "auto" or policy.startswith("spread:"):
-        client.wait_for(lambda st: client.ranked_exits(st), ready)
+        client.wait_for(lambda st: client.ranked_exits(st), left(ready))
         ranked = [e["id"] for e in client.ranked_exits(client.status())]
         if policy.startswith("spread:") and ranked:  # client i of a fleet starts at rank i, so a group spreads out
             k = int(policy.split(":")[1]) % len(ranked)
@@ -173,10 +192,13 @@ def connect_auto(events, policy, cfg):
     else:
         candidates = [policy]
     for i, exit_id in enumerate(candidates):
+        if time.monotonic() >= end:
+            return None
         t0 = time.monotonic()
-        ok, reason = client.connect(exit_id, ready, cfg.get("connect_timeout_s", 150))
+        ok, reason = client.connect(exit_id, left(ready), left(cfg.get("connect_timeout_s", 150)))
         # a miss that the next ranked exit covers is reported, not judged: a user would just try the next one
-        missed = "fallback" if i + 1 < len(candidates) else "fail"
+        cut = time.monotonic() >= end - 1
+        missed = "cut" if cut else "fallback" if i + 1 < len(candidates) else "fail"
         events.emit("connect", "ok" if ok else missed, exit=exit_id,
                     metrics={"secs": round(time.monotonic() - t0, 1)}, **({} if ok else {"error": reason}))
         if ok:
@@ -190,13 +212,13 @@ def run(name, cfg, *, duration, seed, exit_policy, out, network, cdp_port=9222):
     events = Events(out / "events.jsonl", client=socket.gethostname(), persona=name, network=network, seed=seed,
                     client_version=client.version())
     ctx = Ctx(cfg, rng, out, f"ws://127.0.0.1:{cdp_port}/devtools/browser")
-    detector = Detector(events, ctx.stall_s)
+    detector = Detector(events, ctx.stall_s, ctx.recover_s)
     stop = threading.Event()
     threading.Thread(target=detector.watch, args=(stop,), daemon=True).start()
     sequence = list(cfg.get("sequence", []))
     uses_browser = (set(cfg.get("actions", {})) | set(sequence)) & actions_mod.BROWSER_ACTIONS
     obscura = start_obscura(out, cdp_port) if uses_browser else None
-    end = time.monotonic() + duration if duration else math.inf
+    end = ctx.end = time.monotonic() + duration if duration else math.inf
     print(f"persona {name} seed={seed} duration={duration or 'forever'} exit_policy={exit_policy} out={out}",
           flush=True)
     try:
@@ -205,11 +227,11 @@ def run(name, cfg, *, duration, seed, exit_policy, out, network, cdp_port=9222):
                 events.emit("preflight", "infra", error=f"worker not running: {client.run_mode(client.status())}")
                 time.sleep(60)
                 continue
-            ctx.exit = connect_auto(events, exit_policy, cfg)
+            ctx.exit = connect_auto(events, exit_policy, cfg, end)
             if not ctx.exit:
                 if sequence:
                     break
-                time.sleep(span(rng, cfg.get("think", ["30s", "60s"])))
+                time.sleep(max(0, min(span(rng, cfg.get("think", ["30s", "60s"])), end - time.monotonic())))
                 continue
             detector.arm(ctx.exit)
             time.sleep(cfg.get("settle_s", 15))  # SURBs have to reach the exit before the tunnel is usable
@@ -217,7 +239,7 @@ def run(name, cfg, *, duration, seed, exit_policy, out, network, cdp_port=9222):
             (ctx.raw / f"{ctx.next_index():04d}-nerdstats.json").write_text(nerd_stats)
             session_end = min(end, time.monotonic() + span(rng, cfg["session"])) if not sequence else end
             todo = list(sequence)
-            while time.monotonic() < session_end and not detector.dropped:
+            while time.monotonic() < session_end and not detector.lost:
                 action = todo.pop(0) if sequence else pick(rng, cfg["actions"])
                 if action in actions_mod.BROWSER_ACTIONS and obscura and obscura.poll() is not None:
                     # obscura can crash on a page (stack overflow seen on wikipedia); a dead browser fails every later action
@@ -230,7 +252,8 @@ def run(name, cfg, *, duration, seed, exit_policy, out, network, cdp_port=9222):
                 except Exception as e:  # a broken action is a failed action, not a dead persona
                     outcome, metrics = "error", {"error": repr(e)}
                 detector.busy = False
-                events.emit(action, "ok" if outcome == "ok" else "fail", exit=ctx.exit, detail=outcome,
+                cut = outcome != "ok" and time.monotonic() >= end - 1  # stopped by the run's end, not judged
+                events.emit(action, "ok" if outcome == "ok" else "cut" if cut else "fail", exit=ctx.exit, detail=outcome,
                             metrics={"secs": round(time.monotonic() - t0, 1), **metrics})
                 if sequence and not todo:
                     break

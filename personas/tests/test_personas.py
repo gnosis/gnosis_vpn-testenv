@@ -2,6 +2,7 @@
 import json
 import random
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -85,14 +86,28 @@ def connected(exit_id):
     return {"connection": {"type": "connected", "destination": exit_id}}
 
 
-def test_detector_reports_a_drop_once():
+def test_detector_reports_a_drop_once_and_gives_up_after_recover_s():
     sink = Sink()
-    d = runtime.Detector(sink, stall_s=60)
+    d = runtime.Detector(sink, stall_s=60, recover_s=120)
     d.arm("a")
     d.step(connected("a"), 1, 0)
-    d.step({"connection": {"type": "disconnected"}}, 1, 2)
-    d.step({"connection": {"type": "disconnected"}}, 1, 4)
-    assert sink.seen == ["session_drop"] and d.dropped
+    for t in range(2, 120, 2):
+        d.step({"connection": {"type": "reconnecting"}}, 1, t)
+    assert sink.seen == ["session_drop"] and not d.lost
+    d.step({"connection": {"type": "disconnected"}}, 1, 124)
+    assert sink.seen == ["session_drop", "session_lost"] and d.lost
+
+
+def test_detector_keeps_a_session_the_client_recovered_in_place():
+    sink = Sink()
+    d = runtime.Detector(sink, stall_s=60, recover_s=120)
+    d.arm("a")
+    d.step(connected("a"), 1, 0)
+    d.step({"connection": {"type": "reconnecting"}}, 1, 2)
+    d.step(connected("a"), 1, 30)
+    d.step({"connection": {"type": "reconnecting"}}, 1, 40)
+    d.step(connected("a"), 1, 44)
+    assert sink.seen == ["session_drop", "session_recovered"] * 2 and not d.lost
 
 
 def test_detector_reports_flat_rx_only_while_an_action_runs():
@@ -194,6 +209,23 @@ def test_spread_starts_client_i_at_rank_i(fake_client, tmp_path, monkeypatch):
     assert runtime.connect_auto(events, "spread:4", cfg) == "b"
 
 
+def test_connects_stop_at_the_run_end_and_a_cut_one_is_not_judged(fake_client, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_CTL_EXITS", "a,b,c")
+    now, calls = [0.0], []
+    monkeypatch.setattr(runtime.time, "monotonic", lambda: now[0])
+
+    def slow_miss(exit_id, ready, timeout):
+        calls.append((exit_id, ready, timeout))
+        now[0] += 150
+        return False, "connect timeout"
+
+    monkeypatch.setattr(runtime.client, "connect", slow_miss)
+    events = runtime.Events(tmp_path / "events.jsonl")
+    assert runtime.connect_auto(events, "auto", {}, end=100) is None
+    assert calls == [("a", 100, 100)]
+    assert [json.loads(l)["outcome"] for l in (tmp_path / "events.jsonl").read_text().splitlines()] == ["cut"]
+
+
 def test_a_dead_browser_is_restarted_and_not_judged(fake_client, tmp_path, monkeypatch):
     class Proc:
         def __init__(self, rc):
@@ -216,6 +248,26 @@ def test_a_dead_browser_is_restarted_and_not_judged(fake_client, tmp_path, monke
     assert label == "PASS"
 
 
+def test_actions_are_capped_at_the_run_end_and_a_cut_one_is_not_judged(fake_client, tmp_path, monkeypatch):
+    caps = []
+
+    def long_tour(ctx):
+        caps.append(ctx.cap(3600))
+        if len(caps) == 1:
+            return "ok", {}
+        while time.monotonic() < ctx.end:  # runs into the end of the run, as a torrent would
+            pass
+        return "timeout", {}
+
+    monkeypatch.setitem(actions.ACTIONS, "tour", long_tour)
+    cfg = {"sequence": ["tour", "tour"], "settle_s": 0, "connect_timeout_s": 0, "dest_ready_timeout_s": 0}
+    label = runtime.run("basic", cfg, duration=0.5, seed=1, exit_policy="auto", out=tmp_path / "o", network="t")
+    events = report.read_events(tmp_path / "o" / "events.jsonl")
+    assert [e["outcome"] for e in events if e["action"] == "tour"] == ["ok", "cut"]
+    assert caps == [1, 1] and label == "PASS"
+    assert runtime.verdict(events, {})[2]["cut"] == 1
+
+
 def test_an_interrupted_run_still_writes_an_inconclusive_verdict(fake_client, tmp_path, monkeypatch):
     def interrupted(ctx):
         raise KeyboardInterrupt
@@ -224,3 +276,109 @@ def test_an_interrupted_run_still_writes_an_inconclusive_verdict(fake_client, tm
     cfg = {"sequence": ["tour"], "settle_s": 0, "connect_timeout_s": 0, "dest_ready_timeout_s": 0}
     label = runtime.run("basic", cfg, duration=None, seed=1, exit_policy="auto", out=tmp_path / "o", network="t")
     assert label == "INCONCLUSIVE" and (tmp_path / "o" / "report.md").exists()
+
+
+def test_a_gvpn_e2e_group_becomes_one_run_with_the_persona_in_its_env():
+    from personas import gvpn_e2e
+
+    personas = runtime.load_personas(HERE.parent / "personas.toml")
+    spec = gvpn_e2e.load_spec(HERE.parent / "fleets" / "gvpn-e2e-one-each.toml", personas)
+    cmd = gvpn_e2e.command(spec, spec["group"][2], "gvpn-e2e-run", Path("res"))
+    env = dict(kv.split("=", 1) for kv in cmd[cmd.index("--client-env") + 1].split(","))
+    assert env["PERSONA"] == "downloader" and env["PERSONA_DURATION"] == "20m" and env["TESTENV_REF"]
+    assert env["GNOSISVPN_HOPR_BLOKLI_URL"].startswith("https://")
+    assert cmd[cmd.index("--clients") + 1] == "1" and cmd[cmd.index("--lifetime") + 1] == "2h"
+    assert len(gvpn_e2e.STEP.read_text()) <= 8000  # the workflow's limit per script
+    assert [len(gvpn_e2e.launches(spec)), len(gvpn_e2e.launches({**spec, "stagger": "1m"}))] == [3, 3]
+    mix = {**spec, "stagger": "15s", "group": [{"persona": "browser", "count": 3}, {"persona": "basic"}]}
+    assert [(i, g["count"]) for i, g in gvpn_e2e.launches(mix)] == [(0, 1), (0, 1), (0, 1), (1, 1)]
+    with pytest.raises(ValueError, match="TESTENV_REF"):
+        gvpn_e2e.command({**spec, "testenv_ref": "main,PERSONA=x"}, spec["group"][2], "gvpn-e2e-run", Path("res"))
+
+
+def test_collect_reads_each_vms_results_from_its_run_out(tmp_path):
+    import base64
+    import io
+    import tarfile
+
+    from personas import gvpn_e2e
+
+    def run_out(verdict, events):
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+            for name, data in (("verdict.json", json.dumps(verdict)), ("events.jsonl", events), ("worker.log.gz", "w"),
+                               ("a/../../escaped", "x")):
+                info = tarfile.TarInfo(name)
+                info.size = len(data.encode())
+                tar.addfile(info, io.BytesIO(data.encode()))
+        return f"log\n{gvpn_e2e.BEGIN}\n{base64.b64encode(buf.getvalue()).decode()}\n{gvpn_e2e.END}\n"
+
+    ev = json.dumps({"ts": "t", "client": "vm", "persona": "browser", "exit": "x", "action": "browse",
+                     "outcome": "ok", "metrics": {"load_ms": 900}}) + "\n"
+    half_written = '{"phases": {"run"'
+    for i, (label, text, summary) in enumerate([("PASS", None, None), (None, "cut off, no block", None),
+                                                ("PASS", None, half_written)]):
+        d = tmp_path / "gvpn-e2e-abc" / f"vm-{i}" / "results"
+        d.mkdir(parents=True)
+        (d / "run.out").write_text(text or run_out({"persona": "browser", "verdict": label, "seed": 3, "counts": {}}, ev))
+        (d / "summary.json").write_text(summary or json.dumps({"phases": {"run": {"exit": 0 if label else 1}}}))
+    (tmp_path / "gvpn-e2e-def" / "vm-0" / "results").mkdir(parents=True)  # pre_run failed: no run.out
+    (tmp_path / "gvpn-e2e-def" / "vm-0" / "results" / "summary.json").write_text(
+        json.dumps({"phases": {"pre_run": {"exit": 100}, "run": {"exit": "skipped"}}}))
+    rc = gvpn_e2e.collect(tmp_path, {"network": "t", "group": [{"persona": "browser", "count": 5}]})
+    md = (tmp_path / "fleet-report.md").read_text()
+    assert rc == 3 and "gvpn-e2e-abc/vm-0 | browser | 3 | PASS" in md
+    assert "rc pre_run=100" in md and "rc no VM results" in md and "unreadable results" in md and md.count("MISSING") == 4
+    assert (tmp_path / "gvpn-e2e-abc" / "vm-0" / "events.jsonl").exists()
+    assert (tmp_path / "gvpn-e2e-abc" / "vm-0" / "worker.log.gz").read_text() == "w"
+    assert not (tmp_path / "gvpn-e2e-abc" / "escaped").exists()
+
+
+def test_a_fleet_runs_the_newest_stable_client_unless_the_spec_names_one(monkeypatch):
+    import io
+
+    from personas import gvpn_e2e
+
+    manifest = {"channels": {"stable": {"version": "1.4.1"}, "snapshot": {"version": "1.3.2-0.1"}}}
+    monkeypatch.setattr(gvpn_e2e.urllib.request, "urlopen",
+                        lambda url, timeout: io.BytesIO(json.dumps(manifest).encode()))
+    assert gvpn_e2e.client_version({}) == "1.4.1"
+    assert gvpn_e2e.client_version({"client_version": "stable"}) == "1.4.1"
+    assert gvpn_e2e.client_version({"client_version": "snapshot"}) == "snapshot"  # pre_run resolves the channel itself
+    assert gvpn_e2e.client_version({"client_version": "1.3.1"}) == "1.3.1"
+
+
+def test_a_fleet_without_cluster_access_stops_before_any_launch(tmp_path, monkeypatch):
+    import subprocess
+
+    from personas import gvpn_e2e
+
+    no = subprocess.CompletedProcess([], 1, stdout="", stderr="Install gke-gcloud-auth-plugin for use with kubectl")
+    monkeypatch.setattr(gvpn_e2e.subprocess, "run", lambda *a, **k: no)
+    monkeypatch.setattr(gvpn_e2e.subprocess, "Popen", lambda *a, **k: pytest.fail("launched without access"))
+    personas = runtime.load_personas(HERE.parent / "personas.toml")
+    spec = HERE.parent / "fleets" / "gvpn-e2e-one-each.toml"
+    assert gvpn_e2e.run(spec, personas, gvpn_e2e_run="x", results=tmp_path / "r", dry_run=False) == 2
+
+
+def test_a_fleet_keeps_the_client_up_after_the_persona_so_the_exits_settle():
+    from personas import gvpn_e2e
+
+    spec = {"network": "piz-palu-prod", "duration": "10m", "linger": "90s"}
+    cmd = gvpn_e2e.command(spec, {"persona": "browser", "count": 2}, "x", Path("r"))
+    env = cmd[cmd.index("--client-env") + 1]
+    assert "PERSONA_LINGER_S=90" in env.split(",")
+    assert cmd[cmd.index("--phase-timeout") + 1] == str(600 + 1800 + 90)
+    default = gvpn_e2e.command({**spec, "linger": ""}, {"persona": "browser"}, "x", Path("r"))
+    assert "PERSONA_LINGER" not in default[default.index("--client-env") + 1]  # persona-run.sh then waits 120 s
+
+
+def test_a_fleet_leaves_its_spec_with_the_clients_per_launch(tmp_path, monkeypatch):
+    from personas import gvpn_e2e
+
+    monkeypatch.setattr(gvpn_e2e, "client_version", lambda spec: "1.4.1")
+    personas = runtime.load_personas(HERE.parent / "personas.toml")
+    spec = HERE.parent / "fleets" / "gvpn-e2e-one-each.toml"
+    assert gvpn_e2e.run(spec, personas, gvpn_e2e_run="x", results=tmp_path / "r", dry_run=True) == 0
+    written = json.loads((tmp_path / "r" / "spec.json").read_text())
+    assert written["launches"] == [1, 1, 1] and written["client_version"] == "1.4.1" and written["duration"] == "20m"

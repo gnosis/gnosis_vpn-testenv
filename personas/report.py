@@ -141,7 +141,7 @@ def write_fleet(out, spec, clients):
         exits = sorted({e["exit"] for e in c["events"] if e["action"] == "connect" and e["outcome"] == "ok"})
         lines.append([c["guest"], c["persona"], c["seed"], lab, n.get("actions"), n.get("failed"),
                       n.get("session_drops"), n.get("rx_stalls"), n.get("infra"), ",".join(exits),
-                      "; ".join(v.get("reasons", [])) or (f"vm-run rc {c['rc']}" if not v else "")])
+                      "; ".join(v.get("reasons", [])) or (f"rc {c['rc']}" if not v else "")])
     head = [f"# Fleet {spec.get('network')}: {label}", "",
             f"duration {spec.get('duration', 'one sequence')}, seed {spec.get('seed')}, "
             f"exit policy {spec.get('exit_policy', 'auto')}, {len(clients)} clients", "", "## Clients", "",
