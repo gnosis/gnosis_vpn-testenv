@@ -136,6 +136,8 @@ def run(spec_path, personas, *, gvpn_e2e_run, results, dry_run):
     spec = {**spec, "client_version": client_version(spec)}
     print(f"client {spec['client_version']}", flush=True)
     results.mkdir(parents=True, exist_ok=True)
+    # what a watcher (tools/fleet-tui) needs before any result: clients expected per gvpn-e2e-run, in launch order
+    (results / "spec.json").write_text(json.dumps({**spec, "launches": [g.get("count", 1) for _, g in launches(spec)]}))
     # stagger = "1m": clients start one after another, not in one burst on the payment relayer
     stagger = seconds(spec["stagger"]) if spec.get("stagger") else 0
     procs = []

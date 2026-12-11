@@ -371,3 +371,14 @@ def test_a_fleet_keeps_the_client_up_after_the_persona_so_the_exits_settle():
     assert cmd[cmd.index("--phase-timeout") + 1] == str(600 + 1800 + 90)
     default = gvpn_e2e.command({**spec, "linger": ""}, {"persona": "browser"}, "x", Path("r"))
     assert "PERSONA_LINGER" not in default[default.index("--client-env") + 1]  # persona-run.sh then waits 120 s
+
+
+def test_a_fleet_leaves_its_spec_with_the_clients_per_launch(tmp_path, monkeypatch):
+    from personas import gvpn_e2e
+
+    monkeypatch.setattr(gvpn_e2e, "client_version", lambda spec: "1.4.1")
+    personas = runtime.load_personas(HERE.parent / "personas.toml")
+    spec = HERE.parent / "fleets" / "gvpn-e2e-one-each.toml"
+    assert gvpn_e2e.run(spec, personas, gvpn_e2e_run="x", results=tmp_path / "r", dry_run=True) == 0
+    written = json.loads((tmp_path / "r" / "spec.json").read_text())
+    assert written["launches"] == [1, 1, 1] and written["client_version"] == "1.4.1" and written["duration"] == "20m"
