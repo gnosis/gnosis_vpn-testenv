@@ -40,8 +40,8 @@ def load_spec(path, personas):
             continue
         if type(geo) is not int or not 0 <= geo <= 50:
             raise ValueError(f"geo_dispersion is a whole number of locations, 0 to 50: {geo!r}")
-        if geo > 1 and spec.get("stagger"):
-            raise ValueError("geo_dispersion spreads the clients of one launch, and with stagger each launch has one client")
+        if geo > 1 and spec.get("stagger") and g.get("count", 1) % geo:
+            raise ValueError(f"with stagger each launch starts {geo} clients, one per location: count {g.get('count', 1)} must be a multiple")
         if geo > g.get("count", 1):
             raise ValueError(f"geo_dispersion {geo} asks for more locations than clients in group {g['persona']} ({g.get('count', 1)})")
     return spec
@@ -139,10 +139,11 @@ def collect(results, spec):
 
 
 def launches(spec):
-    """(group index, group) per gvpn-e2e-run: one per group, or with `stagger` one per client (count 1)."""
+    """(group index, group) per gvpn-e2e-run: one per group, or with `stagger` one per client (one per location with geo_dispersion)."""
     if not spec.get("stagger"):
         return list(enumerate(spec["group"]))
-    return [(i, {**g, "count": 1}) for i, g in enumerate(spec["group"]) for _ in range(g.get("count", 1))]
+    size = lambda g: max(1, g.get("geo_dispersion", spec.get("geo_dispersion")) or 1)
+    return [(i, {**g, "count": size(g)}) for i, g in enumerate(spec["group"]) for _ in range(g.get("count", 1) // size(g))]
 
 
 def run(spec_path, personas, *, gvpn_e2e_run, results, dry_run):

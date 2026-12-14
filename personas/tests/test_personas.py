@@ -399,8 +399,10 @@ def test_a_fleet_spreads_each_group_over_locations_and_refuses_a_spread_it_canno
         (tmp_path / "s.toml").write_text('network = "piz-palu-prod"\n' + text)
         return gvpn_e2e.load_spec(tmp_path / "s.toml", personas)
 
-    with pytest.raises(ValueError, match="stagger"):  # a staggered launch holds one client: nothing to spread
-        load('stagger = "15s"\ngeo_dispersion = 2\n[[group]]\npersona = "browser"\ncount = 4\n')
+    pairs = load('stagger = "5m"\ngeo_dispersion = 2\n[[group]]\npersona = "downloader"\ncount = 4\n')
+    assert [g["count"] for _, g in gvpn_e2e.launches(pairs)] == [2, 2]  # each staggered launch: one client per location
+    with pytest.raises(ValueError, match="multiple"):
+        load('stagger = "15s"\ngeo_dispersion = 2\n[[group]]\npersona = "browser"\ncount = 3\n')
     with pytest.raises(ValueError, match="more locations than clients"):
         load('[[group]]\npersona = "browser"\ncount = 2\ngeo_dispersion = 3\n')
     with pytest.raises(ValueError, match="at most 30"):
