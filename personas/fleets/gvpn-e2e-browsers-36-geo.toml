@@ -3,7 +3,7 @@
 network        = "piz-palu-prod"
 duration       = "35m"
 seed           = 36
-testenv_ref    = "em/personas-proxmox"
+testenv_ref    = "main"
 geo_dispersion = 2
 
 [[group]]

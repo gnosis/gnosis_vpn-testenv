@@ -85,7 +85,7 @@ Curvy relayer in one burst):
 network     = "piz-palu-prod"
 duration    = "20m"
 seed        = 1
-testenv_ref = "em/personas-proxmox"   # a pushed branch or tag
+testenv_ref = "main"                  # a pushed branch or tag
 stagger     = "1m"                     # one gvpn-e2e-run per client; omit for one per group
 
 [[group]]

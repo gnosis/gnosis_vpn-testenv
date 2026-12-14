@@ -3,7 +3,7 @@
 network     = "piz-palu-prod"
 duration    = "10m"
 seed        = 31
-testenv_ref = "em/personas-proxmox"
+testenv_ref = "main"
 
 [[group]]
 persona = "browser"
