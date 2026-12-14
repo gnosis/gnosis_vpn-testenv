@@ -436,9 +436,9 @@ drain-report *args:
 wg-traffic *args:
     ./scripts/wg-traffic.sh {{ args }}
 
-# run the offline bats suite for scripts/ (no network, uses fakes)
+# run the offline bats suites for scripts/ and e2e/ (no network, uses fakes)
 test-scripts:
-    bats --print-output-on-failure scripts/tests
+    bats --print-output-on-failure scripts/tests e2e/tests
 
 # ─── Metrics ─────────────────────────────────────────────────────────────────
 
