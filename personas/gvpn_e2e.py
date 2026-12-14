@@ -31,6 +31,15 @@ def load_spec(path, personas):
     for g in spec["group"]:
         if g.get("persona") not in personas:
             raise ValueError(f"unknown persona {g.get('persona')!r}; known: {', '.join(personas)}")
+        geo = g.get("geo_dispersion", spec.get("geo_dispersion"))
+        if geo is None:
+            continue
+        if type(geo) is not int or not 0 <= geo <= 50:
+            raise ValueError(f"geo_dispersion is a whole number of locations, 0 to 50: {geo!r}")
+        if geo > 1 and spec.get("stagger"):
+            raise ValueError("geo_dispersion spreads the clients of one launch, and with stagger each launch has one client")
+        if geo > g.get("count", 1):
+            raise ValueError(f"geo_dispersion {geo} asks for more locations than clients in group {g['persona']} ({g.get('count', 1)})")
     return spec
 
 
@@ -72,6 +81,10 @@ def command(spec, g, gvpn_e2e_run, results):
            "--timeout", str(run_s + 3600), "--results", str(results)]
     if spec.get("client_version"):
         cmd += ["--client-version", spec["client_version"]]
+    # the workflow splits the group's clients evenly over this many host locations (gitops #622)
+    geo = g.get("geo_dispersion", spec.get("geo_dispersion"))
+    if geo is not None:
+        cmd += ["--geo-dispersion", str(geo)]
     return cmd
 
 

@@ -1,0 +1,11 @@
+# Every pool identity (36) as a browser on the app's Auto exit, 35 min, in one gvpn-e2e-run spread over 2 host locations.
+# geo_dispersion splits the clients evenly: today Proxmox (fi-hel) 18 and GCE overflow (de-fra) 18. Needs gitops #622 synced.
+network        = "piz-palu-prod"
+duration       = "35m"
+seed           = 36
+testenv_ref    = "em/personas-proxmox"
+geo_dispersion = 2
+
+[[group]]
+persona = "browser"
+count   = 36

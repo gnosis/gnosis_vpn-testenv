@@ -382,3 +382,25 @@ def test_a_fleet_leaves_its_spec_with_the_clients_per_launch(tmp_path, monkeypat
     assert gvpn_e2e.run(spec, personas, gvpn_e2e_run="x", results=tmp_path / "r", dry_run=True) == 0
     written = json.loads((tmp_path / "r" / "spec.json").read_text())
     assert written["launches"] == [1, 1, 1] and written["client_version"] == "1.4.1" and written["duration"] == "20m"
+
+
+def test_a_fleet_spreads_each_group_over_locations_and_refuses_a_spread_it_cannot_make(tmp_path):
+    from personas import gvpn_e2e
+
+    personas = runtime.load_personas(HERE.parent / "personas.toml")
+    spec = gvpn_e2e.load_spec(HERE.parent / "fleets" / "gvpn-e2e-browsers-36-geo.toml", personas)
+    cmd = gvpn_e2e.command(spec, spec["group"][0], "x", Path("r"))
+    assert cmd[cmd.index("--clients") + 1] == "36" and cmd[cmd.index("--geo-dispersion") + 1] == "2"
+    assert gvpn_e2e.command(spec, {**spec["group"][0], "geo_dispersion": 0}, "x", Path("r")).count("--geo-dispersion") == 1
+    assert "--geo-dispersion" not in gvpn_e2e.command({"network": "piz-palu-prod"}, {"persona": "browser"}, "x", Path("r"))
+
+    def load(text):
+        (tmp_path / "s.toml").write_text('network = "piz-palu-prod"\n' + text)
+        return gvpn_e2e.load_spec(tmp_path / "s.toml", personas)
+
+    with pytest.raises(ValueError, match="stagger"):  # a staggered launch holds one client: nothing to spread
+        load('stagger = "15s"\ngeo_dispersion = 2\n[[group]]\npersona = "browser"\ncount = 4\n')
+    with pytest.raises(ValueError, match="more locations than clients"):
+        load('[[group]]\npersona = "browser"\ncount = 2\ngeo_dispersion = 3\n')
+    with pytest.raises(ValueError, match="0 to 50"):
+        load('geo_dispersion = "2"\n[[group]]\npersona = "browser"\ncount = 4\n')
