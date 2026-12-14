@@ -5,6 +5,7 @@ duration       = "35m"
 seed           = 36
 testenv_ref    = "main"
 geo_dispersion = 2
+client_version = "snapshot"
 
 [[group]]
 persona = "browser"
