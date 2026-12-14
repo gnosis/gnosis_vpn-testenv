@@ -450,7 +450,8 @@ async function crawl(page, startUrl, hops) {
         (visited) => {
           const seen = new Set(visited);
           const candidates = Array.from(
-            document.querySelectorAll("#mw-content-text a[href]"),
+            // a.new is a link to a missing article (href .../wiki/X?redlink=1): following it is a 404
+            document.querySelectorAll("#mw-content-text a[href]:not(.new)"),
           )
             .map((a) => {
               try {

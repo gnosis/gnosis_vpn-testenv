@@ -93,8 +93,10 @@ peers, stalls. Fail: no progress for `stall_s`, checksum mismatch.
 - `events.jsonl`:
   `ts, client, persona, network, exit, client_version, seed, action, outcome (ok|fail|infra), metrics`.
 - Detector (thread beside the loop, polls `ctl status` and wg rx every 2 s):
-  Connected left without our disconnect; rx stalled > 60 s while an action
-  sends; connect timeout. `PreparingSafe`, funding, exit missing → `infra`.
+  Connected left without our disconnect (a drop; the session stays up if the
+  client is back on its exit within `recover`, 120 s, else it is torn down); rx
+  stalled > 60 s while an action sends; connect timeout. `PreparingSafe`,
+  funding, exit missing → `infra`.
 - Persona verdict: events against its `fail` thresholds. Fleet verdict: PASS
   when every client passes; any `infra` makes it INCONCLUSIVE, not FAIL.
 
@@ -105,6 +107,7 @@ network        = "piz-palu-prod"
 duration       = "45m"          # omit: always-on (#44 systemd)
 seed           = 1207           # client i gets hash(seed, i): any failure replays
 exit_policy    = "auto"         # auto: the app's pick (pile-up is real) | spread: round-robin over ranked | <exit id>
+stagger        = "1m"           # omit: all clients at once; a burst of 15 failed on the Curvy relayer
 client_version = "1.3.1"
 
 [[group]]

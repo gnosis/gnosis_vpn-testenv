@@ -18,3 +18,7 @@ e2e/results/
 docker/target/uv.lock
 docker/target/.venv/
 __pycache__/
+
+# persona and fleet runs
+persona-runs/
+fleet-runs/
