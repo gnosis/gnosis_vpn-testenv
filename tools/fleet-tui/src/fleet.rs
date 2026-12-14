@@ -2,7 +2,7 @@
 //! `spec.json`, one `NN-group-I-persona.log` per gvpn-e2e-run, `<workflow>/vm-<i>/` once its results are downloaded,
 //! `fleet-verdict.json` at the end.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -66,6 +66,7 @@ pub struct Client {
     pub verdict: String,
     pub why: String,
     pub seed: String,
+    pub site: String,
     pub events: Vec<Event>,
     pub curvy: Curvy,
     pub reconnects: Vec<String>,
@@ -310,6 +311,7 @@ fn pending(id: &str, state: &str) -> Client {
             String::new()
         },
         seed: String::new(),
+        site: "-".into(),
         events: vec![],
         curvy: Curvy::default(),
         reconnects: vec![],
@@ -371,6 +373,7 @@ fn read_vm(vm: &Path, id: &str) -> Result<Client> {
             .as_ref()
             .map(|v| v["seed"].to_string())
             .unwrap_or_default(),
+        site: site_of(vm, &summary),
         events,
         curvy,
         reconnects,
@@ -403,6 +406,23 @@ fn unpack_persona_files(run_out: &str, vm: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The host's geo from the runner's placement.json; without one, the backend its VM id shows (a Proxmox VMID is at most 999999999).
+fn site_of(vm: &Path, summary: &Path) -> String {
+    if let Some(p) = read_json(&vm.join("results/placement.json")) {
+        if let (Some(c), Some(r)) = (p["geo"]["continent"].as_str(), p["geo"]["region"].as_str()) {
+            return format!("{c}/{r}");
+        }
+        if let Some(h) = p["host"].as_str() {
+            return h.into();
+        }
+    }
+    match read_json(summary).and_then(|s| s["vmid"].as_u64()) {
+        Some(id) if id > 999_999_999 => "gcp".into(),
+        Some(_) => "proxmox".into(),
+        None => "-".into(),
+    }
 }
 
 fn failed_phase(summary: &Path) -> String {
@@ -595,7 +615,7 @@ pub fn summary(f: &Fleet) -> Summary {
 
 pub fn summary_lines(f: &Fleet) -> Vec<String> {
     let s = summary(f);
-    vec![
+    let mut lines = vec![
         format!(
             "connect ok p50/p95 {} · to first connected p50/p95 {} · misses {} · never connected {}",
             p50_p95(&s.connect_ok),
@@ -615,13 +635,31 @@ pub fn summary_lines(f: &Fleet) -> Vec<String> {
             s.curvy.not_in_tree,
             p50_p95(&s.curvy.wait_s)
         ),
-    ]
+    ];
+    let mut sites: BTreeMap<&str, (usize, Vec<f64>)> = BTreeMap::new();
+    for c in f.clients.iter().filter(|c| c.site != "-") {
+        let e = sites.entry(&c.site).or_default();
+        e.0 += 1;
+        e.1.extend(c.first_connect_s());
+    }
+    if !sites.is_empty() {
+        let per: Vec<String> = sites
+            .iter()
+            .map(|(site, (n, first))| {
+                let p50 = secs(percentile(first, 0.5));
+                format!("{site} {n} ({} connected, 1st conn p50 {p50})", first.len())
+            })
+            .collect();
+        lines.push(format!("sites: {}", per.join(" · ")));
+    }
+    lines
 }
 
-pub const COLUMNS: [&str; 10] = [
+pub const COLUMNS: [&str; 11] = [
     "client",
     "persona",
     "state",
+    "site",
     "exit",
     "conn ok/miss",
     "1st conn",
@@ -631,7 +669,7 @@ pub const COLUMNS: [&str; 10] = [
     "why",
 ];
 
-pub fn row(c: &Client) -> [String; 10] {
+pub fn row(c: &Client) -> [String; 11] {
     let (actions, failed) = c.actions();
     let has = !c.events.is_empty();
     let or_dash = |s: String| if has { s } else { "-".into() };
@@ -639,6 +677,7 @@ pub fn row(c: &Client) -> [String; 10] {
         c.id.clone(),
         c.persona.clone(),
         c.verdict.clone(),
+        c.site.clone(),
         c.exits().join(","),
         or_dash(format!(
             "{}/{}",
@@ -657,12 +696,13 @@ pub fn markdown(f: &Fleet, now: DateTime<Utc>) -> String {
     let name = name_of(&f.dir);
     let mut md = format!("# Fleet {name}\n\n{}\n\n", status(f, now));
     md += &format!(
-        "network {}, duration {}, client {}, personas {}, stagger {}\n\n",
+        "network {}, duration {}, client {}, personas {}, stagger {}, geo dispersion {}\n\n",
         f.spec_str("network"),
         f.spec_str("duration"),
         f.spec_str("client_version"),
         f.personas(),
-        f.spec_str("stagger")
+        f.spec_str("stagger"),
+        f.spec_str("geo_dispersion")
     );
     md += "## Summary\n\n";
     for l in summary_lines(f) {
@@ -740,6 +780,14 @@ mod tests {
 
     /// A VM's results as gvpn-e2e-run downloads them: results.tgz, with the persona files inside run.out.
     fn vm_results(verdict: &str) -> Vec<u8> {
+        vm_results_with(
+            verdict,
+            r#"{"phases": {"identity": {"exit": 0}, "pre_run": {"exit": 0}, "run": {"exit": 0}, "post_run": {"exit": 0}}}"#,
+            &[],
+        )
+    }
+
+    fn vm_results_with(verdict: &str, summary: &str, extra: &[(&str, &[u8])]) -> Vec<u8> {
         let worker = gz(concat!(
             "2026-12-11T10:30:10.000000Z  INFO hopr_strategy::pix::strategy: deposit buffered, pending flush\n",
             "2026-12-11T10:30:40.500000Z  INFO hopr_strategy::pix::pools::curvy::sdk: aggregated Curvy PIX allocations request_id=x\n",
@@ -757,11 +805,12 @@ mod tests {
         let b64 = base64::engine::general_purpose::STANDARD.encode(persona);
         let run_out =
             format!("== 10:25:00 packages\n== 10:28:00 persona browser\n{BEGIN}\n{b64}\n{END}\n");
-        let summary = r#"{"phases": {"identity": {"exit": 0}, "pre_run": {"exit": 0}, "run": {"exit": 0}, "post_run": {"exit": 0}}}"#;
-        targz(&[
+        let mut files = vec![
             ("results/run.out", run_out.as_bytes()),
             ("results/summary.json", summary.as_bytes()),
-        ])
+        ];
+        files.extend_from_slice(extra);
+        targz(&files)
     }
 
     #[test]
@@ -829,11 +878,48 @@ mod tests {
         );
 
         let md = markdown(&f, Utc::now());
-        assert!(md.contains("| gvpn-e2e-abcde/vm-0 | browser | FAIL | b | 1/1 | 190s | 3/1 | 1 | 1/1 | 1 session drops (max 0) |"), "{md}");
+        assert!(md.contains("| gvpn-e2e-abcde/vm-0 | browser | FAIL | - | b | 1/1 | 190s | 3/1 | 1 | 1/1 | 1 session drops (max 0) |"), "{md}");
         assert!(
             md.contains("| gvpn-e2e-abcde/vm-0 | 10:32:00 | browse | fail | b | 9s | timeout |"),
             "{md}"
         );
+    }
+
+    #[test]
+    fn a_clients_site_is_its_hosts_geo_else_the_backend_its_vm_id_shows() {
+        let d = run_dir("sites");
+        fs::write(
+            d.join("00-group-0-browser.log"),
+            "gvpn-e2e-abcde\ngvpn-e2e-run: gvpn-e2e-abcde is Succeeded\n",
+        )
+        .unwrap();
+        let summary =
+            |vmid: &str| format!(r#"{{"vmid": {vmid}, "phases": {{"run": {{"exit": 0}}}}}}"#);
+        let placement = br#"{"host": "proxmox-01", "kind": "proxmox", "geo": {"continent": "eu", "region": "fi-hel"}}"#;
+        let vms = [
+            vm_results_with(
+                "PASS",
+                &summary("101"),
+                &[("results/placement.json", placement)],
+            ),
+            vm_results_with("PASS", &summary("3344532963914260493"), &[]),
+            vm_results_with("FAIL", &summary("102"), &[]),
+        ];
+        for (i, tgz) in vms.iter().enumerate() {
+            let vm = d.join(format!("gvpn-e2e-abcde/vm-{i}"));
+            fs::create_dir_all(&vm).unwrap();
+            fs::write(vm.join("results.tgz"), tgz).unwrap();
+        }
+        let f = load(&d, &mut Cache::default());
+        let sites: Vec<&str> = f.clients.iter().map(|c| c.site.as_str()).collect();
+        assert_eq!(sites, ["eu/fi-hel", "gcp", "proxmox"]);
+        assert!(row(&f.clients[0]).contains(&"eu/fi-hel".to_string()));
+        let line = summary_lines(&f).join("\n");
+        assert!(
+            line.contains("eu/fi-hel 1 (1 connected, 1st conn p50 190s)"),
+            "{line}"
+        );
+        assert!(line.contains("gcp 1 (1 connected"), "{line}");
     }
 
     #[test]

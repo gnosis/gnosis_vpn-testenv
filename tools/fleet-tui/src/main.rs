@@ -145,12 +145,13 @@ fn draw(frame: &mut Frame, app: &mut App) {
         f.dir.file_name().and_then(|n| n.to_str()).unwrap_or("?")
     );
     let info = format!(
-        "network {} · duration {} · client {} · {} · stagger {}",
+        "network {} · duration {} · client {} · {} · stagger {} · geo {}",
         f.spec_str("network"),
         f.spec_str("duration"),
         f.spec_str("client_version"),
         f.personas(),
-        f.spec_str("stagger")
+        f.spec_str("stagger"),
+        f.spec_str("geo_dispersion")
     );
     frame.render_widget(
         Paragraph::new(vec![
@@ -194,8 +195,8 @@ fn draw(frame: &mut Frame, app: &mut App) {
             }
         }))
     });
-    let mut widths = [22, 12, 12, 26, 12, 8, 12, 6, 11, 0].map(Constraint::Length);
-    widths[9] = Constraint::Fill(1);
+    let mut widths = [22, 12, 12, 10, 26, 12, 8, 12, 6, 11, 0].map(Constraint::Length);
+    widths[10] = Constraint::Fill(1);
     let header = Row::new(fleet::COLUMNS).style(Style::new().add_modifier(Modifier::BOLD));
     let t = Table::new(rows, widths)
         .header(header)
