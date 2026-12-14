@@ -19,6 +19,7 @@ STEP = REPO / "scripts/gvpn-e2e/persona-run.sh"
 BLOKLI = {"piz-palu-prod": "https://blokli.piz-palu.gnosisvpn.io"}
 MANIFEST = "https://download.gnosisvpn.io/manifests/linux-amd64.json"
 BEGIN, END = "==PERSONA-RESULTS-BEGIN==", "==PERSONA-RESULTS-END=="
+MAX_CLAIM = 30
 # what persona-run.sh tars; the logs are ~100 KB per 20 min, far below the guest agent's 16 MiB output cap
 RESULT_FILES = {"events.jsonl", "verdict.json", "results.csv", "report.md", "worker.log.gz", "gnosisvpn.log.gz"}
 
@@ -31,6 +32,9 @@ def load_spec(path, personas):
     for g in spec["group"]:
         if g.get("persona") not in personas:
             raise ValueError(f"unknown persona {g.get('persona')!r}; known: {', '.join(personas)}")
+        # one gvpn-e2e-run claims a group's identities at once, and the hoprd-operator refuses a claim above 30
+        if g.get("count", 1) > MAX_CLAIM:
+            raise ValueError(f"group {g['persona']} has {g['count']} clients, a claim holds at most {MAX_CLAIM}: split it into groups")
         geo = g.get("geo_dispersion", spec.get("geo_dispersion"))
         if geo is None:
             continue

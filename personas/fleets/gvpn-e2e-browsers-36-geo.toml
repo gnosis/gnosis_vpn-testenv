@@ -1,5 +1,6 @@
-# Every pool identity (36) as a browser on the app's Auto exit, 35 min, in one gvpn-e2e-run spread over 2 host locations.
-# geo_dispersion splits the clients evenly: today Proxmox (fi-hel) 18 and GCE overflow (de-fra) 18. Needs gitops #622 synced.
+# Every pool identity (36) as a browser on the app's Auto exit, 35 min, over 2 host locations.
+# Two groups of 18 run side by side: the hoprd-operator binds at most 30 identities per claim, and each run claims its own.
+# geo_dispersion splits each group evenly, so Proxmox (fi-hel) 18 and GCE overflow (de-fra) 18 in all. Needs gitops #622 synced.
 network        = "piz-palu-prod"
 duration       = "35m"
 seed           = 36
@@ -9,4 +10,8 @@ client_version = "snapshot"
 
 [[group]]
 persona = "browser"
-count   = 36
+count   = 18
+
+[[group]]
+persona = "browser"
+count   = 18

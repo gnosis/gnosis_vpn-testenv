@@ -389,8 +389,9 @@ def test_a_fleet_spreads_each_group_over_locations_and_refuses_a_spread_it_canno
 
     personas = runtime.load_personas(HERE.parent / "personas.toml")
     spec = gvpn_e2e.load_spec(HERE.parent / "fleets" / "gvpn-e2e-browsers-36-geo.toml", personas)
+    assert [g["count"] for g in spec["group"]] == [18, 18]  # one claim per group, and the operator binds at most 30
     cmd = gvpn_e2e.command(spec, spec["group"][0], "x", Path("r"))
-    assert cmd[cmd.index("--clients") + 1] == "36" and cmd[cmd.index("--geo-dispersion") + 1] == "2"
+    assert cmd[cmd.index("--clients") + 1] == "18" and cmd[cmd.index("--geo-dispersion") + 1] == "2"
     assert gvpn_e2e.command(spec, {**spec["group"][0], "geo_dispersion": 0}, "x", Path("r")).count("--geo-dispersion") == 1
     assert "--geo-dispersion" not in gvpn_e2e.command({"network": "piz-palu-prod"}, {"persona": "browser"}, "x", Path("r"))
 
@@ -402,5 +403,7 @@ def test_a_fleet_spreads_each_group_over_locations_and_refuses_a_spread_it_canno
         load('stagger = "15s"\ngeo_dispersion = 2\n[[group]]\npersona = "browser"\ncount = 4\n')
     with pytest.raises(ValueError, match="more locations than clients"):
         load('[[group]]\npersona = "browser"\ncount = 2\ngeo_dispersion = 3\n')
+    with pytest.raises(ValueError, match="at most 30"):
+        load('[[group]]\npersona = "browser"\ncount = 31\n')
     with pytest.raises(ValueError, match="0 to 50"):
         load('geo_dispersion = "2"\n[[group]]\npersona = "browser"\ncount = 4\n')
