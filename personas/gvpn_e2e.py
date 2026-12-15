@@ -21,6 +21,7 @@ MANIFEST = "https://download.gnosisvpn.io/manifests/linux-amd64.json"
 BEGIN, END = "==PERSONA-RESULTS-BEGIN==", "==PERSONA-RESULTS-END=="
 MAX_CLAIM = 30
 DEFAULT_LIFETIME_S = 7200  # gvpn-e2e-run's --lifetime default: the VMs are deleted 2 h after placement
+TESTENV_REPO = "https://github.com/gnosis/gnosis_vpn-testenv.git"  # what persona-run.sh clones
 # what persona-run.sh tars; the logs are ~100 KB per 20 min, far below the guest agent's 16 MiB output cap
 RESULT_FILES = {"events.jsonl", "verdict.json", "results.csv", "report.md", "worker.log.gz", "gnosisvpn.log.gz"}
 
@@ -155,10 +156,22 @@ def launches(spec):
     return [(i, {**g, "count": size(g)}) for i, g in enumerate(spec["group"]) for _ in range(g.get("count", 1) // size(g))]
 
 
+def ref_pushed(ref):
+    """The VMs clone testenv_ref from GitHub: an unpushed branch fails every VM after its boot (rc 128)."""
+    try:
+        return subprocess.run(["git", "ls-remote", "--exit-code", TESTENV_REPO, ref], capture_output=True,
+                              timeout=60).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def run(spec_path, personas, *, gvpn_e2e_run, results, dry_run):
     spec = load_spec(spec_path, personas)
     if not dry_run and (why := cluster_access()):
         print(f"cannot start gvpn-e2e runs (run in the gitops dev shell, VPN on): {why}", flush=True)
+        return 2
+    if not dry_run and not ref_pushed(ref := spec.get("testenv_ref", "main")):
+        print(f"testenv_ref {ref} is not on {TESTENV_REPO}: push it first", flush=True)
         return 2
     spec = {**spec, "client_version": client_version(spec)}
     print(f"client {spec['client_version']}", flush=True)

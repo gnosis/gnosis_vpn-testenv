@@ -365,6 +365,24 @@ def test_a_fleet_without_cluster_access_stops_before_any_launch(tmp_path, monkey
     assert gvpn_e2e.run(spec, personas, gvpn_e2e_run="x", results=tmp_path / "r", dry_run=False) == 2
 
 
+def test_a_fleet_with_an_unpushed_testenv_ref_stops_before_any_launch(tmp_path, monkeypatch):
+    import subprocess
+
+    from personas import gvpn_e2e
+
+    def run(cmd, **k):
+        ok = cmd[0] == "kubectl" or cmd[-1] == "main"
+        return subprocess.CompletedProcess(cmd, 0 if ok else 2, stdout="yes" if cmd[0] == "kubectl" else "")
+
+    monkeypatch.setattr(gvpn_e2e.subprocess, "run", run)
+    monkeypatch.setattr(gvpn_e2e.subprocess, "Popen", lambda *a, **k: pytest.fail("launched an unpushed ref"))
+    personas = runtime.load_personas(HERE.parent / "personas.toml")
+    spec = tmp_path / "s.toml"
+    spec.write_text('network = "piz-palu-prod"\ntestenv_ref = "em/not-pushed"\n[[group]]\npersona = "browser"\n')
+    assert gvpn_e2e.run(spec, personas, gvpn_e2e_run="x", results=tmp_path / "r", dry_run=False) == 2
+    assert gvpn_e2e.ref_pushed("main")
+
+
 def test_a_fleet_keeps_the_client_up_after_the_persona_so_the_exits_settle():
     from personas import gvpn_e2e
 
