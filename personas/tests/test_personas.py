@@ -287,7 +287,11 @@ def test_a_gvpn_e2e_group_becomes_one_run_with_the_persona_in_its_env():
     env = dict(kv.split("=", 1) for kv in cmd[cmd.index("--client-env") + 1].split(","))
     assert env["PERSONA"] == "downloader" and env["PERSONA_DURATION"] == "20m" and env["TESTENV_REF"]
     assert env["GNOSISVPN_HOPR_BLOKLI_URL"].startswith("https://")
-    assert cmd[cmd.index("--clients") + 1] == "1" and cmd[cmd.index("--lifetime") + 1] == "2h"
+    assert cmd[cmd.index("--clients") + 1] == "1" and "--lifetime" not in cmd  # the workflow's 2 h covers 20 min
+    long = gvpn_e2e.command({**spec, "duration": "4h"}, spec["group"][2], "x", Path("r"))
+    assert long[long.index("--lifetime") + 1] == "5h"
+    short = gvpn_e2e.command({**spec, "lifetime": "1h"}, spec["group"][2], "x", Path("r"))
+    assert short[short.index("--lifetime") + 1] == "1h"
     assert len(gvpn_e2e.STEP.read_text()) <= 8000  # the workflow's limit per script
     assert [len(gvpn_e2e.launches(spec)), len(gvpn_e2e.launches({**spec, "stagger": "1m"}))] == [3, 3]
     mix = {**spec, "stagger": "15s", "group": [{"persona": "browser", "count": 3}, {"persona": "basic"}]}
@@ -382,3 +386,34 @@ def test_a_fleet_leaves_its_spec_with_the_clients_per_launch(tmp_path, monkeypat
     assert gvpn_e2e.run(spec, personas, gvpn_e2e_run="x", results=tmp_path / "r", dry_run=True) == 0
     written = json.loads((tmp_path / "r" / "spec.json").read_text())
     assert written["launches"] == [1, 1, 1] and written["client_version"] == "1.4.1" and written["duration"] == "20m"
+
+
+def test_a_fleet_spreads_each_group_over_locations_and_refuses_a_spread_it_cannot_make(tmp_path):
+    from personas import gvpn_e2e
+
+    personas = runtime.load_personas(HERE.parent / "personas.toml")
+    spec = gvpn_e2e.load_spec(HERE.parent / "fleets" / "gvpn-e2e-browsers-36-geo.toml", personas)
+    assert [g["count"] for g in spec["group"]] == [18, 18]  # one claim per group, and the operator binds at most 30
+    cmd = gvpn_e2e.command(spec, spec["group"][0], "x", Path("r"))
+    assert cmd[cmd.index("--clients") + 1] == "18" and cmd[cmd.index("--geo-dispersion") + 1] == "2"
+    assert gvpn_e2e.command(spec, {**spec["group"][0], "geo_dispersion": 0}, "x", Path("r")).count("--geo-dispersion") == 1
+    assert "--geo-dispersion" not in gvpn_e2e.command({"network": "piz-palu-prod"}, {"persona": "browser"}, "x", Path("r"))
+
+    def load(text):
+        (tmp_path / "s.toml").write_text('network = "piz-palu-prod"\n' + text)
+        return gvpn_e2e.load_spec(tmp_path / "s.toml", personas)
+
+    pairs = load('stagger = "5m"\ngeo_dispersion = 2\n[[group]]\npersona = "downloader"\ncount = 4\n')
+    assert [g["count"] for _, g in gvpn_e2e.launches(pairs)] == [2, 2]  # each staggered launch: one client per location
+    with pytest.raises(ValueError, match="multiple"):
+        load('stagger = "15s"\ngeo_dispersion = 2\n[[group]]\npersona = "browser"\ncount = 3\n')
+    with pytest.raises(ValueError, match="more locations than clients"):
+        load('[[group]]\npersona = "browser"\ncount = 2\ngeo_dispersion = 3\n')
+    with pytest.raises(ValueError, match="at most 30"):
+        load('[[group]]\npersona = "browser"\ncount = 31\n')
+    with pytest.raises(ValueError, match="lifetime"):
+        load('duration = "1h"\nlifetime = "1h"\n[[group]]\npersona = "browser"\n')
+    with pytest.raises(ValueError, match="lifetime"):
+        load('lifetime = "2d"\n[[group]]\npersona = "browser"\n')
+    with pytest.raises(ValueError, match="0 to 50"):
+        load('geo_dispersion = "2"\n[[group]]\npersona = "browser"\ncount = 4\n')

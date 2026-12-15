@@ -19,6 +19,8 @@ STEP = REPO / "scripts/gvpn-e2e/persona-run.sh"
 BLOKLI = {"piz-palu-prod": "https://blokli.piz-palu.gnosisvpn.io"}
 MANIFEST = "https://download.gnosisvpn.io/manifests/linux-amd64.json"
 BEGIN, END = "==PERSONA-RESULTS-BEGIN==", "==PERSONA-RESULTS-END=="
+MAX_CLAIM = 30
+DEFAULT_LIFETIME_S = 7200  # gvpn-e2e-run's --lifetime default: the VMs are deleted 2 h after placement
 # what persona-run.sh tars; the logs are ~100 KB per 20 min, far below the guest agent's 16 MiB output cap
 RESULT_FILES = {"events.jsonl", "verdict.json", "results.csv", "report.md", "worker.log.gz", "gnosisvpn.log.gz"}
 
@@ -31,6 +33,22 @@ def load_spec(path, personas):
     for g in spec["group"]:
         if g.get("persona") not in personas:
             raise ValueError(f"unknown persona {g.get('persona')!r}; known: {', '.join(personas)}")
+        # one gvpn-e2e-run claims a group's identities at once, and the hoprd-operator refuses a claim above 30
+        if g.get("count", 1) > MAX_CLAIM:
+            raise ValueError(f"group {g['persona']} has {g['count']} clients, a claim holds at most {MAX_CLAIM}: split it into groups")
+        lifetime, duration = spec.get("lifetime"), g.get("duration", spec.get("duration"))
+        if lifetime is not None and (type(lifetime) is not str or not lifetime[:-1].isdigit() or lifetime[-1] not in "hm"
+                                     or (duration and seconds(lifetime) <= seconds(duration))):
+            raise ValueError(f"lifetime is whole hours or minutes (\"1h\", \"90m\") past the duration: {lifetime!r}")
+        geo = g.get("geo_dispersion", spec.get("geo_dispersion"))
+        if geo is None:
+            continue
+        if type(geo) is not int or not 0 <= geo <= 50:
+            raise ValueError(f"geo_dispersion is a whole number of locations, 0 to 50: {geo!r}")
+        if geo > 1 and spec.get("stagger") and g.get("count", 1) % geo:
+            raise ValueError(f"with stagger each launch starts {geo} clients, one per location: count {g.get('count', 1)} must be a multiple")
+        if geo > g.get("count", 1):
+            raise ValueError(f"geo_dispersion {geo} asks for more locations than clients in group {g['persona']} ({g.get('count', 1)})")
     return spec
 
 
@@ -68,10 +86,18 @@ def command(spec, g, gvpn_e2e_run, results):
     run_s = (int(seconds(duration)) + 1800 if duration else 10800) + int(seconds(spec.get("linger") or "120s"))  # duration is a hard cap; setup, report and slack on top
     cmd = [gvpn_e2e_run, "--run", str(STEP), "--clients", str(g.get("count", 1)),
            "--client-env", ",".join(f"{k}={v}" for k, v in env.items() if v != ""),
-           "--phase-timeout", str(run_s), "--lifetime", f"{min(24, math.ceil(run_s / 3600) + 1)}h",
-           "--timeout", str(run_s + 3600), "--results", str(results)]
+           "--phase-timeout", str(run_s), "--timeout", str(run_s + 3600), "--results", str(results)]
+    # the workflow's 2 h lifetime unless the spec sets one; a run that needs longer gets it
+    if spec.get("lifetime"):
+        cmd += ["--lifetime", spec["lifetime"]]
+    elif run_s > DEFAULT_LIFETIME_S:
+        cmd += ["--lifetime", f"{min(24, math.ceil(run_s / 3600))}h"]
     if spec.get("client_version"):
         cmd += ["--client-version", spec["client_version"]]
+    # the workflow splits the group's clients evenly over this many host locations (gitops #622)
+    geo = g.get("geo_dispersion", spec.get("geo_dispersion"))
+    if geo is not None:
+        cmd += ["--geo-dispersion", str(geo)]
     return cmd
 
 
@@ -122,10 +148,11 @@ def collect(results, spec):
 
 
 def launches(spec):
-    """(group index, group) per gvpn-e2e-run: one per group, or with `stagger` one per client (count 1)."""
+    """(group index, group) per gvpn-e2e-run: one per group, or with `stagger` one per client (one per location with geo_dispersion)."""
     if not spec.get("stagger"):
         return list(enumerate(spec["group"]))
-    return [(i, {**g, "count": 1}) for i, g in enumerate(spec["group"]) for _ in range(g.get("count", 1))]
+    size = lambda g: max(1, g.get("geo_dispersion", spec.get("geo_dispersion")) or 1)
+    return [(i, {**g, "count": size(g)}) for i, g in enumerate(spec["group"]) for _ in range(g.get("count", 1) // size(g))]
 
 
 def run(spec_path, personas, *, gvpn_e2e_run, results, dry_run):

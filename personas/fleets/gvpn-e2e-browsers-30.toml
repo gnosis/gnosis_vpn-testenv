@@ -2,7 +2,7 @@
 network     = "piz-palu-prod"
 duration    = "10m"
 seed        = 30
-testenv_ref = "em/personas-proxmox"
+testenv_ref = "main"
 stagger     = "15s"
 
 [[group]]

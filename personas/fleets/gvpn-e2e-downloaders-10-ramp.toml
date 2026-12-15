@@ -1,0 +1,13 @@
+# Ramp of 10 downloaders over 2 locations: every 5 min one more per location, 10 running from minute 20.
+# Each client runs 40 min from its own start, so all 10 overlap for ~20 min.
+network        = "piz-palu-prod"
+duration       = "40m"
+seed           = 10
+testenv_ref    = "main"
+stagger        = "5m"
+geo_dispersion = 2
+client_version = "snapshot"
+
+[[group]]
+persona = "downloader"
+count   = 10
