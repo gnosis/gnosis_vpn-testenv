@@ -20,6 +20,7 @@ BLOKLI = {"piz-palu-prod": "https://blokli.piz-palu.gnosisvpn.io"}
 MANIFEST = "https://download.gnosisvpn.io/manifests/linux-amd64.json"
 BEGIN, END = "==PERSONA-RESULTS-BEGIN==", "==PERSONA-RESULTS-END=="
 MAX_CLAIM = 30
+DEFAULT_LIFETIME_S = 7200  # gvpn-e2e-run's --lifetime default: the VMs are deleted 2 h after placement
 # what persona-run.sh tars; the logs are ~100 KB per 20 min, far below the guest agent's 16 MiB output cap
 RESULT_FILES = {"events.jsonl", "verdict.json", "results.csv", "report.md", "worker.log.gz", "gnosisvpn.log.gz"}
 
@@ -35,6 +36,10 @@ def load_spec(path, personas):
         # one gvpn-e2e-run claims a group's identities at once, and the hoprd-operator refuses a claim above 30
         if g.get("count", 1) > MAX_CLAIM:
             raise ValueError(f"group {g['persona']} has {g['count']} clients, a claim holds at most {MAX_CLAIM}: split it into groups")
+        lifetime, duration = spec.get("lifetime"), g.get("duration", spec.get("duration"))
+        if lifetime is not None and (type(lifetime) is not str or not lifetime[:-1].isdigit() or lifetime[-1] not in "hm"
+                                     or (duration and seconds(lifetime) <= seconds(duration))):
+            raise ValueError(f"lifetime is whole hours or minutes (\"1h\", \"90m\") past the duration: {lifetime!r}")
         geo = g.get("geo_dispersion", spec.get("geo_dispersion"))
         if geo is None:
             continue
@@ -81,8 +86,12 @@ def command(spec, g, gvpn_e2e_run, results):
     run_s = (int(seconds(duration)) + 1800 if duration else 10800) + int(seconds(spec.get("linger") or "120s"))  # duration is a hard cap; setup, report and slack on top
     cmd = [gvpn_e2e_run, "--run", str(STEP), "--clients", str(g.get("count", 1)),
            "--client-env", ",".join(f"{k}={v}" for k, v in env.items() if v != ""),
-           "--phase-timeout", str(run_s), "--lifetime", f"{min(24, math.ceil(run_s / 3600) + 1)}h",
-           "--timeout", str(run_s + 3600), "--results", str(results)]
+           "--phase-timeout", str(run_s), "--timeout", str(run_s + 3600), "--results", str(results)]
+    # the workflow's 2 h lifetime unless the spec sets one; a run that needs longer gets it
+    if spec.get("lifetime"):
+        cmd += ["--lifetime", spec["lifetime"]]
+    elif run_s > DEFAULT_LIFETIME_S:
+        cmd += ["--lifetime", f"{min(24, math.ceil(run_s / 3600))}h"]
     if spec.get("client_version"):
         cmd += ["--client-version", spec["client_version"]]
     # the workflow splits the group's clients evenly over this many host locations (gitops #622)

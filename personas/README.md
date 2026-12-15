@@ -103,6 +103,10 @@ multiple of N. N can't exceed the group's `count`.
 `fleets/gvpn-e2e-browsers-36-geo.toml` runs every pool identity over 2
 locations.
 
+`lifetime` (spec, e.g. `"1h"`): how long the VMs live, from placement. Default:
+the workflow's 2 h, longer when `duration` needs it. It must cover boot,
+`duration` and `linger`.
+
 Per group (or spec): `exit_policy`, `duration`; per spec: `blokli_url` and
 `client_version`: `stable` (default: the newest release from the download
 manifest, resolved when the fleet starts), `snapshot`, `experimental` or a

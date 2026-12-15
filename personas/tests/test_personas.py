@@ -287,7 +287,11 @@ def test_a_gvpn_e2e_group_becomes_one_run_with_the_persona_in_its_env():
     env = dict(kv.split("=", 1) for kv in cmd[cmd.index("--client-env") + 1].split(","))
     assert env["PERSONA"] == "downloader" and env["PERSONA_DURATION"] == "20m" and env["TESTENV_REF"]
     assert env["GNOSISVPN_HOPR_BLOKLI_URL"].startswith("https://")
-    assert cmd[cmd.index("--clients") + 1] == "1" and cmd[cmd.index("--lifetime") + 1] == "2h"
+    assert cmd[cmd.index("--clients") + 1] == "1" and "--lifetime" not in cmd  # the workflow's 2 h covers 20 min
+    long = gvpn_e2e.command({**spec, "duration": "4h"}, spec["group"][2], "x", Path("r"))
+    assert long[long.index("--lifetime") + 1] == "5h"
+    short = gvpn_e2e.command({**spec, "lifetime": "1h"}, spec["group"][2], "x", Path("r"))
+    assert short[short.index("--lifetime") + 1] == "1h"
     assert len(gvpn_e2e.STEP.read_text()) <= 8000  # the workflow's limit per script
     assert [len(gvpn_e2e.launches(spec)), len(gvpn_e2e.launches({**spec, "stagger": "1m"}))] == [3, 3]
     mix = {**spec, "stagger": "15s", "group": [{"persona": "browser", "count": 3}, {"persona": "basic"}]}
@@ -407,5 +411,9 @@ def test_a_fleet_spreads_each_group_over_locations_and_refuses_a_spread_it_canno
         load('[[group]]\npersona = "browser"\ncount = 2\ngeo_dispersion = 3\n')
     with pytest.raises(ValueError, match="at most 30"):
         load('[[group]]\npersona = "browser"\ncount = 31\n')
+    with pytest.raises(ValueError, match="lifetime"):
+        load('duration = "1h"\nlifetime = "1h"\n[[group]]\npersona = "browser"\n')
+    with pytest.raises(ValueError, match="lifetime"):
+        load('lifetime = "2d"\n[[group]]\npersona = "browser"\n')
     with pytest.raises(ValueError, match="0 to 50"):
         load('geo_dispersion = "2"\n[[group]]\npersona = "browser"\ncount = 4\n')
