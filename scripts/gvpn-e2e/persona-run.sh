@@ -54,6 +54,11 @@ mkdir -p /etc/systemd/system/gnosisvpn.service.d
 printf '[Service]\nProtectHome=no\nReadWritePaths=%s\nRestart=on-failure\nRestartSec=5\n' "$H" >/etc/systemd/system/gnosisvpn.service.d/override.conf
 systemctl daemon-reload
 systemctl restart gnosisvpn.service
+# The chaos persona shapes the uplink with netem: $U may run tc as root, nothing else (a throwaway VM).
+if tc=$(command -v tc); then
+    printf '%s ALL=(root) NOPASSWD: %s\n' "$U" "$tc" >/etc/sudoers.d/persona-tc
+    chmod 0440 /etc/sudoers.d/persona-tc
+fi
 as_u() { runuser -u "$U" -- env HOME="$H" PATH="/nix/var/nix/profiles/default/bin:$PATH" "$@"; }
 for _ in $(seq 60); do
     as_u gnosis_vpn-ctl start-client 2h >/dev/null 2>&1 && break

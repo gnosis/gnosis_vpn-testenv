@@ -33,6 +33,15 @@ def note(action, m):
         return f"{m.get('iso')} peers<={m.get('max_peers')} peak {m.get('peak_mbps')} Mbps"
     if action == "http_parallel":
         return f"{m.get('transfers')}x100MB {m.get('outcomes')}"
+    if action == "stream":
+        return f"{m.get('underruns')} underruns, rebuffer {m.get('rebuffer_s')}s, startup {m.get('startup_s')}s"
+    if action == "chatty":
+        return (f"req {m.get('requests_failed')}/{m.get('requests')} failed, dns {m.get('dns_failed')}/{m.get('dns')}, "
+                f"ws {m.get('ws_pings')} pings")
+    if action == "idle":
+        return f"{m.get('missed')}/{m.get('heartbeats')} heartbeats missed"
+    if action in ("switch_exit", "reconnect", "worker_restart", "netem"):
+        return f"recovered in {m.get('recover_s')}s" + (f" on {m['to']}" if m.get("to") else "")
     if action == "tour":
         return f"navs {m.get('navs_ok')}/{m.get('navs')}" + (f" {'; '.join(m['reasons'])}" if m.get("reasons") else "")
     return None

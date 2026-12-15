@@ -15,6 +15,22 @@ Definitions live in `personas.toml`; actions in `actions.py`: `tour`, `browse`,
 `crawl`, `http_1g`, `http_parallel`, `torrent` (the newest Ubuntu live-server
 ISO, 3.7 GiB, checked against `SHA256SUMS`, deleted after).
 
+More personas (#46), each on public endpoints (`HLS_URL`, `UPLOAD_URL`, `WS_URL`,
+`HEARTBEAT_URL` override them):
+
+| Persona    | Action           | Fails on                                                                    |
+| ---------- | ---------------- | --------------------------------------------------------------------------- |
+| `streamer` | `stream`         | an HLS segment landing after the player's buffer ran dry (underrun)         |
+| `uploader` | `upload`         | a 200 MB POST that errors or makes no progress for `stall`                  |
+| `chatty`   | `chatty`         | the WebSocket drops, 3 DNS lookups fail in a row, >10 % of requests fail    |
+| `idler`    | `idle`           | 3 heartbeats in a row miss (silent tunnel death, SURBs run out)             |
+| `human`    | all of the above | a weighted mix with browse and 1 GB pulls; thinks 10-40 min at night (UTC)  |
+| `chaos`    | `switch_exit`, `reconnect`, `worker_restart`, `netem` | no heartbeat through the tunnel within `chaos_recover_s` (180 s) |
+
+`netem` puts loss and delay on the uplink with `sudo -n tc`; `scripts/gvpn-e2e/persona-run.sh`
+allows that on gvpn-e2e VMs. Elsewhere, or without the `sch_netem` module, it is `infra`.
+The `idler` runs for hours: give it a gvpn-e2e `duration` past 45 min.
+
 Output (`--out`, default `persona-runs/<persona>-<ts>`):
 
 - `report.md`: verdict and reasons, then per action n / ok / not ok, duration

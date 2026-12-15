@@ -83,7 +83,7 @@ Plain functions `action(ctx) -> outcome`, one event each.
 | `browse`, `crawl`          | `node e2e/harness.mjs` with `HARNESS_ACTION=visit\|crawl`: new single-action mode, obscura started once per persona                               |
 | `http_1g`, `http_parallel` | curl, `-w '%{json}'`; parallel = k transfers at once                                                                                              |
 | `torrent`                  | `aria2c` on the Ubuntu live-server ISO torrent (3.7 GiB): `--seed-time=0`, capped upload, SHA256 checked against `SHA256SUMS`, file deleted after |
-| later (#46)                | `idle`, call and stream via `probes/relprobe.py` / `streamprobe.py` against `docker/target`, chaos                                                |
+| more (#46)                 | `stream`, `upload`, `chatty`, `idle` on public endpoints; chaos (`switch_exit`, `reconnect`, `worker_restart`, `netem`) judged on recovery. Calls (UDP echo, WebRTC) still open |
 
 Torrent metrics: time to metadata and to first byte, average and peak rate,
 peers, stalls. Fail: no progress for `stall_s`, checksum mismatch.
