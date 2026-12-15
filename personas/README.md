@@ -96,10 +96,12 @@ count   = 3
 After the persona, the client stays up for `linger` (spec key, default `120s`)
 before the VM is deleted, so the exits can settle its PIX deposits.
 
-`geo_dispersion = N` (top level, or per group) spreads each group's clients evenly over N host
-locations (gitops `--geo-dispersion`, 0 to 50). With `stagger`, each launch starts N clients,
-one per location, so `count` must be a multiple of N. N can't exceed the group's `count`. `fleets/gvpn-e2e-browsers-36-geo.toml`
-runs every pool identity over 2 locations.
+`geo_dispersion = N` (top level, or per group) spreads each group's clients
+evenly over N host locations (gitops `--geo-dispersion`, 0 to 50). With
+`stagger`, each launch starts N clients, one per location, so `count` must be a
+multiple of N. N can't exceed the group's `count`.
+`fleets/gvpn-e2e-browsers-36-geo.toml` runs every pool identity over 2
+locations.
 
 Per group (or spec): `exit_policy`, `duration`; per spec: `blokli_url` and
 `client_version`: `stable` (default: the newest release from the download
