@@ -324,8 +324,9 @@ def ws_echo(url, stop, every, res):
     """One WebSocket held open, echoing a message every `every` s; res gets pings, rtt_ms and the drop reason."""
     u = urlparse(url)
     try:
-        sock = ssl.create_default_context().wrap_socket(socket.create_connection((u.hostname, u.port or 443), 10),
-                                                        server_hostname=u.hostname)
+        tls = ssl.create_default_context()
+        tls.minimum_version = ssl.TLSVersion.TLSv1_2
+        sock = tls.wrap_socket(socket.create_connection((u.hostname, u.port or 443), 10), server_hostname=u.hostname)
         sock.settimeout(10)
         key = base64.b64encode(os.urandom(16)).decode()
         sock.sendall(f"GET {u.path or '/'} HTTP/1.1\r\nHost: {u.hostname}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
