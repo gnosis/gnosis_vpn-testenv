@@ -79,6 +79,24 @@ def ranked_exits(st):
     return sorted(ranked, key=lambda e: (-(e["bars"] if e["bars"] is not None else e["score"]), e["id"]))
 
 
+def quick_probe(exit_id, timeout=35):
+    """The client's one-shot check of an exit (`ctl quickprobe`), awaited in status as the app's Auto search does:
+    its quick_probe once checked or failed after the request, None when the check was refused or never reported."""
+    asked_ms = time.time() * 1000 - 1000
+    if ctl("quickprobe", exit_id) is None:  # refused: not routable, a probe session already open, or an older ctl
+        return None
+
+    def result(st):
+        for d in (st or {}).get("destinations") or []:
+            qp = (d.get("route_health") or {}).get("quick_probe") or {}
+            if d["destination"]["id"] == exit_id and qp.get("type") in ("checked", "failed") \
+                    and (qp.get("checked_at") or 0) >= asked_ms:
+                return qp
+        return None
+
+    return wait_for(result, timeout, every=2)
+
+
 def wait_for(probe, timeout, every=3):
     """Polls probe(status) until it is truthy; returns its last value."""
     deadline = time.monotonic() + timeout
