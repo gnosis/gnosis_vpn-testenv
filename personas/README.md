@@ -129,6 +129,15 @@ Per group (or spec): `exit_policy`, `duration`; per spec: `blokli_url` and
 manifest, resolved when the fleet starts), `snapshot`, `experimental` or a
 release such as `1.4.1`.
 
+`client_bin` (spec, e.g. `"main"`): run the binaries of a gnosis_vpn-client
+branch, tag or commit over the `client_version` package, which keeps its units
+and config. The fleet takes the newest of the branch's last 10 commits whose
+merge build succeeded, so a commit still building falls back to the one before.
+The VMs hold no GitHub token for a CI artifact, so the fleet puts the binaries
+on a prerelease `client-bin-<commit>` of this public repo, once per commit, with
+the tarball's sha256 as the first word of its notes. `gh` must be logged in with
+write access here. A dry run resolves the commit and publishes nothing.
+
 ### Results
 
 `fleet-runs/gvpn-e2e-<ts>/` (`--results` to change):
