@@ -32,3 +32,9 @@ scenarios:
     testSpec:
       args: [downloader, --linger, "120", --duration, 40m]
       timeoutSeconds: 5400
+  # Manual debugging: the VM just sleeps for 1h, ssh into it and run commands by hand (see examples/testrun-sleep-1h.yaml)
+  sleep-1h:
+    testSpec:
+      command: [sleep, "3600"]
+      args: []
+      timeoutSeconds: 3900

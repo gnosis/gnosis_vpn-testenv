@@ -2,10 +2,12 @@
 apiVersion: hoprnet.org/v1alpha1
 kind: GnosisVPNTestRun
 metadata:
-  generateName: basic-quick-
+  generateName: e2e-basic-quick-
+  namespace: gvpn-e2e
 spec:
   scenarioName: basic-quick
   testSpec:
     ref: main
   client:
-    version: snpashot
+    version: snapshot
+    replicas: 1

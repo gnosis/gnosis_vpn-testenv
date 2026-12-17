@@ -3,7 +3,8 @@
 apiVersion: hoprnet.org/v1alpha1
 kind: GnosisVPNTestRun
 metadata:
-  generateName: browser-5-
+  generateName: e2e-browser-5-
+  namespace: gvpn-e2e
 spec:
   scenarioName: browser
   testSpec:
