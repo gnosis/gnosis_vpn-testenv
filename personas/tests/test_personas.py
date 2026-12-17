@@ -50,6 +50,10 @@ def test_exits_rank_as_the_apps_auto():
         dest("ungraded", pct=None),
     ]}
     assert [e["id"] for e in client.ranked_exits(st)] == ["alpha", "zeta", "probing"]
+    scored = lambda id, score, state="routable": {"destination": {"id": id},  # noqa: E731
+                                                  "route_health": {"state": {"type": state}, "quality": {"score": score}}}
+    st = {"destinations": [scored("berlin", 72), scored("paris", 88), scored("oslo", 90, "check_failed"), dest("old", pct=None)]}
+    assert [e["id"] for e in client.ranked_exits(st)] == ["paris", "berlin"]  # protocol 11: highest score first
 
 
 def test_route_state_names_unrecoverable_reasons():

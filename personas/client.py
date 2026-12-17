@@ -61,21 +61,22 @@ def route_state(st, exit_id):
 
 def ranked_exits(st):
     """Exits as the app's Auto ranks them (gnosis_vpn-app destinations.ts sortByGrade, e2e/run.sh ranked_exits):
-    routable and graded, a free slot when measured, most bars (percent_of_best cut at 90/60/25), then id."""
+    routable and graded, a free slot when measured, most bars (percent_of_best cut at 90/60/25), then id.
+    Protocol 11 (client 1.5) replaced percent_of_best with an absolute quality score: highest score first."""
     ranked = []
     for d in (st or {}).get("destinations") or []:
         rh = d.get("route_health") or {}
-        pct = rh.get("percent_of_best")
-        if (rh.get("state") or {}).get("type") != "routable" or pct is None:
+        pct, score = rh.get("percent_of_best"), (rh.get("quality") or {}).get("score")
+        if (rh.get("state") or {}).get("type") != "routable" or pct is None and score is None:
             continue
         qp = rh.get("quick_probe") or {}
         check = qp if qp.get("type") == "checked" else qp.get("last") if qp.get("type") == "checking" else None
         slots = ((check or {}).get("load") or {}).get("slots")
         if check is not None and not ((slots or {}).get("available") or 0) > 0:
             continue
-        bars = 4 if pct >= 90 else 3 if pct >= 60 else 2 if pct >= 25 else 1
-        ranked.append({"id": d["destination"]["id"], "percent_of_best": pct, "bars": bars, "slots": slots})
-    return sorted(ranked, key=lambda e: (-e["bars"], e["id"]))
+        bars = None if pct is None else 4 if pct >= 90 else 3 if pct >= 60 else 2 if pct >= 25 else 1
+        ranked.append({"id": d["destination"]["id"], "percent_of_best": pct, "score": score, "bars": bars, "slots": slots})
+    return sorted(ranked, key=lambda e: (-(e["bars"] if e["bars"] is not None else e["score"]), e["id"]))
 
 
 def wait_for(probe, timeout, every=3):
