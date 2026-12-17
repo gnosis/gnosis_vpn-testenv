@@ -7,7 +7,9 @@ metadata:
 spec:
   scenarioName: basic-quick
   testSpec:
-    ref: main
+    ref: feat/gvpn-e2e-operator-scenarios
   client:
     version: snapshot
     replicas: 1
+    # the machine stays up if the test fails: `just debug basic-quick` or `virtctl console` (see the README). Remove it to power it off after the test
+    keepRunning: OnFailure

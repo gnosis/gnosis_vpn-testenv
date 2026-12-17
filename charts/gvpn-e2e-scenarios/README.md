@@ -12,8 +12,24 @@ kubectl get gvpntestrun -w
 
 `testSpec.args` of a run are added after the args of the scenario (`... run-e2e <persona> --linger 120 [--duration ..]`), so a run can add `--seed`, or repeat `--duration` to change it.
 
-## Fleets
+## Debug a run
 
-A fleet of `personas/fleets/*.toml` is a `GnosisVPNTestRun` per group: `persona` is the `scenarioName`, `count` is `client.replicas`, `seed` goes in `args`.
-Fleets with several groups are several runs. A run provisions all its clients from one pool at once, so `count` cannot exceed the Ready identities of the pool.
-`stagger` and `geo_dispersion` of the old driver (`personas/gvpn_e2e.py`, Proxmox) have no equivalent yet.
+A machine is powered off when its test ends (pass or fail): its pod stays `Completed`, so `kubectl logs <pod> -c guest-console-log` still shows the whole run,
+and its `GnosisVPNClient` moves to the phase `Stopped`. Both go away when the run is deleted, after `ttlSecondsAfterFinished` of the scenario.
+
+To keep a machine up and send commands to the guest, set `client.keepRunning` in the run (or in the `client` of the scenario): `OnFailure` keeps the machines of a run that
+failed, `Always` keeps them all, and `Never` (the default) powers them off. A kept machine holds its identity until the run is deleted.
+
+```sh
+just debug basic-quick                       # a shell in the guest of the first run of the scenario (replica 0)
+just debug basic-quick 2                     # the guest of replica 2
+just debug basic-quick 0 "journalctl -u gnosisvpn -n 50"
+```
+
+A kept machine also has a real terminal on its serial console, with no SSH. Run `virtctl` from your own workspace, with the kubeconfig of the cluster (it talks to the Kubernetes API, not to the pod): log in as `ubuntu` with the password of the Secret `<client>-console` (the client is `<run>-0`),
+and leave with `ctrl-]`.
+
+```sh
+kubectl -n gvpn-e2e get secret <run>-0-console -o jsonpath='{.data.password}' | base64 -d
+virtctl console -n gvpn-e2e <run>-0
+```

@@ -451,6 +451,13 @@ run-e2e *args:
     (cd e2e && npm ci --omit=dev --silent)
     runuser -u "$GNOSISVPN_USER" -- env HOME="/home/$GNOSISVPN_USER" PATH="$PATH" TORRENT_WORK_DIR="/home/$GNOSISVPN_USER/torrent" python3 -m personas run --out "/home/$GNOSISVPN_USER/persona-out" "$@"
 
+# a shell in the guest of one client of the first GnosisVPNTestRun of a scenario (through the guest agent, the VMs have no SSH), e.g. just debug basic-quick, just debug basic-quick 2
+# or just debug basic-quick 0 "journalctl -u gnosisvpn -n 50". The replica is the number of the client (0 is the first).
+# The guest is only up while its machine runs: set spec.client.keepRunning to OnFailure (or Always) in the run to keep it after a failed test
+[positional-arguments]
+debug scenario replica="0" *command:
+    scripts/gvpn-e2e/debug.sh "$@"
+
 # ─── Metrics ─────────────────────────────────────────────────────────────────
 
 # Start otelcol (OTLP HTTP on 127.0.0.1:4318) and VictoriaMetrics (PromQL UI on :8428)

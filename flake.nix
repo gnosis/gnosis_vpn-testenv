@@ -83,6 +83,9 @@
                 opentelemetry-collector
                 victoriametrics
                 wireguard-tools
+                # `just debug` and `virtctl console` (see charts/gvpn-e2e-scenarios): kubevirt provides virtctl
+                kubectl
+                kubevirt
                 config.treefmt.build.wrapper
               ]
               ++ pkgs.lib.attrValues config.treefmt.build.programs;
