@@ -1,6 +1,20 @@
 {
   description = "Gnosis VPN test environment";
 
+  # The caches of the e2e VMs (the hoprd-operator installs nix there and accepts the flake config)
+  nixConfig = {
+    extra-substituters = [
+      "https://gnosis-vpn-client.cachix.org"
+      "https://gnosis-vpn-testenv.cachix.org"
+      "https://hoprnet.cachix.org"
+    ];
+    extra-trusted-public-keys = [
+      "gnosis-vpn-client.cachix.org-1:vCwWNmw598Lc5vXEDmvXL99lJc+mEidm1Imnxy9aqqc="
+      "gnosis-vpn-testenv.cachix.org-1:tDzXmlwb/6Ht75MFLrtVSb5S6xWQ78DRsfmqmogd8Dw="
+      "hoprnet.cachix.org-1:FzIaDwgsZOy42i2h0qyQ/k9kkggzoeTWmoo/2ehEr90="
+    ];
+  };
+
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
     flake-parts.url = "github:hercules-ci/flake-parts";

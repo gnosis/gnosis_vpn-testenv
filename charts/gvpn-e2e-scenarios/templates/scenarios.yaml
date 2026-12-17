@@ -1,0 +1,12 @@
+{{- range $name, $scenario := .Values.scenarios }}
+---
+apiVersion: hoprnet.org/v1alpha1
+kind: GnosisVPNTestScenario
+metadata:
+  name: {{ $name }}
+  labels:
+    app.kubernetes.io/name: {{ $.Chart.Name }}
+    app.kubernetes.io/managed-by: {{ $.Release.Service }}
+spec:
+  {{- mustMergeOverwrite (deepCopy $.Values.default_scenario) ($scenario | default dict) | toYaml | nindent 2 }}
+{{- end }}

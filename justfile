@@ -445,6 +445,12 @@ test-scripts:
 persona *args:
     python3 -m personas run {{ args }}
 
+# the test of the GnosisVPNTestScenarios (charts/gvpn-e2e-scenarios), e.g. just run-e2e browser --duration 20m. The client refuses root, so the persona runs as its user
+[positional-arguments]
+run-e2e *args:
+    (cd e2e && npm ci --omit=dev --silent)
+    runuser -u "$GNOSISVPN_USER" -- env HOME="/home/$GNOSISVPN_USER" PATH="$PATH" TORRENT_WORK_DIR="/home/$GNOSISVPN_USER/torrent" python3 -m personas run --out "/home/$GNOSISVPN_USER/persona-out" "$@"
+
 # ─── Metrics ─────────────────────────────────────────────────────────────────
 
 # Start otelcol (OTLP HTTP on 127.0.0.1:4318) and VictoriaMetrics (PromQL UI on :8428)

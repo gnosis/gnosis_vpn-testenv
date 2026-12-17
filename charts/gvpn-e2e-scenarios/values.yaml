@@ -1,0 +1,34 @@
+# One GnosisVPNTestScenario per entry of `scenarios`, named after it: the keys are the personas of personas/personas.toml.
+# Each scenario is its own `spec`, deep merged over `default_scenario`: a key set in the scenario replaces the default (a list is replaced as a whole).
+# Run by the operator in the VM as `nix develop -c just run-e2e <persona> ...`: `command` is the executable and its first arguments, `args` come after it,
+# and the args of a GnosisVPNTestRun are added after these.
+default_scenario:
+  # IdentityPool, in the namespace of the release, the identities are taken from. It sets the network of the clients
+  identityPoolName: piz-palu-prod
+  # What of the Gnosis VPN client the scenario sets (blokliUrl, logLevel, clientMemoryMax, vm, ingressPorts). The version is set by each run
+  client: {}
+  # Seconds a finished GnosisVPNTestRun is kept before the operator deletes it
+  ttlSecondsAfterFinished: 3600
+  testSpec:
+    # The revision (ref) is set by each run
+    repository: https://github.com/gnosis/gnosis_vpn-testenv.git
+    # The first element is an executable of the repository (a path with a `/`) or a command of the guest, such as `nix`. A scenario sets its own `args`
+    command: [nix, develop, -c, just, run-e2e]
+    # The persona, then `--linger`: seconds a client stays up after its persona ended, so the exits settle its PIX deposits
+    args: [basic, --linger, "120"]
+    # Seconds the command may take: it has to cover the duration, the linger and the warmup (15 s unless `warmup.seconds` is set)
+    timeoutSeconds: 3600
+
+scenarios:
+  basic: {}
+  basic-quick:
+    testSpec:
+      args: [basic-quick, --linger, "120"]
+      timeoutSeconds: 1800
+  browser:
+    testSpec:
+      args: [browser, --linger, "120", --duration, 20m]
+  downloader:
+    testSpec:
+      args: [downloader, --linger, "120", --duration, 40m]
+      timeoutSeconds: 5400

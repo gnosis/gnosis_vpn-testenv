@@ -1,0 +1,14 @@
+# The fleet personas/fleets/gvpn-e2e-browsers-5.toml: 5 browsers. Create it with `kubectl create -f` (generateName), one file one execution.
+# `args` are added after those of the scenario (the persona, the linger and a duration of 20m).
+apiVersion: hoprnet.org/v1alpha1
+kind: GnosisVPNTestRun
+metadata:
+  generateName: browser-5-
+spec:
+  scenarioName: browser
+  testSpec:
+    ref: main
+    args: ["--seed", "1"]
+  client:
+    version: snapshot
+    replicas: 5

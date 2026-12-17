@@ -1,0 +1,11 @@
+# The quick profile (release gate) on a given build of the client, with the arguments of the scenario
+apiVersion: hoprnet.org/v1alpha1
+kind: GnosisVPNTestRun
+metadata:
+  generateName: basic-quick-
+spec:
+  scenarioName: basic-quick
+  testSpec:
+    ref: main
+  client:
+    version: snpashot
