@@ -1,0 +1,17 @@
+apiVersion: hoprnet.org/v1alpha1
+kind: GnosisVPNTestScenario
+metadata:
+  name: basic-quick
+  labels:
+    {{- include "gvpn-e2e-scenarios.labels" . | nindent 4 }}
+spec:
+  identityPoolName: {{ .Values.identityPoolName }}
+  ttlSecondsAfterFinished: {{ .Values.ttlSecondsAfterFinished }}
+  client:
+    {{- toYaml .Values.client | nindent 4 }}
+  testSpec:
+    repository: {{ .Values.testSpec.repository }}
+    command:
+      {{- toYaml .Values.testSpec.command | nindent 6 }}
+    args: [basic-quick, --linger, "120"]
+    timeoutSeconds: 1800

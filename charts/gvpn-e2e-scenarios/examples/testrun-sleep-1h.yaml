@@ -1,4 +1,4 @@
-# A VM that does nothing for 1h, to ssh into it and run commands by hand. The scenario `sleep-1h` runs `sleep 3600`, so no persona, no linger.
+# A VM that does nothing for 1h, to get into it (`just debug sleep-1h`) and run commands by hand. The scenario `sleep-1h` runs `sleep 3600`, so no persona, no linger.
 # The VM is deleted when the command ends (1h) or at the timeout of the scenario (65 min), and the run after `ttlSecondsAfterFinished`.
 apiVersion: hoprnet.org/v1alpha1
 kind: GnosisVPNTestRun

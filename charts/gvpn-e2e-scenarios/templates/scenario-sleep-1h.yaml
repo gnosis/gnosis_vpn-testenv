@@ -1,0 +1,17 @@
+# Manual debugging: the VM just sleeps for 1h, get into it with `just debug sleep-1h` (see examples/testrun-sleep-1h.yaml)
+apiVersion: hoprnet.org/v1alpha1
+kind: GnosisVPNTestScenario
+metadata:
+  name: sleep-1h
+  labels:
+    {{- include "gvpn-e2e-scenarios.labels" . | nindent 4 }}
+spec:
+  identityPoolName: {{ .Values.identityPoolName }}
+  ttlSecondsAfterFinished: {{ .Values.ttlSecondsAfterFinished }}
+  client:
+    {{- toYaml .Values.client | nindent 4 }}
+  testSpec:
+    repository: {{ .Values.testSpec.repository }}
+    command: [sleep, "3600"]
+    args: []
+    timeoutSeconds: 3900

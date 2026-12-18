@@ -1,4 +1,4 @@
-# The quick profile (release gate) on a given build of the client, with the arguments of the scenario
+# kubectl create -f charts/gvpn-e2e-scenarios/examples/testrun-basic-quick.yaml
 apiVersion: hoprnet.org/v1alpha1
 kind: GnosisVPNTestRun
 metadata:
@@ -9,7 +9,7 @@ spec:
   testSpec:
     ref: feat/gvpn-e2e-operator-scenarios
   client:
-    version: snapshot
+    version: 1.5.1+commit.273cfc3
     replicas: 1
     # the machine stays up if the test fails: `just debug basic-quick` or `virtctl console` (see the README). Remove it to power it off after the test
-    keepRunning: OnFailure
+    keepRunning: OnFailure # OnFailure | Always | Never
