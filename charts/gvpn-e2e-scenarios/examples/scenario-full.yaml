@@ -1,0 +1,37 @@
+# Every field of a GnosisVPNTestScenario. Only identityPoolName and testSpec.{repository,command} are required.
+apiVersion: hoprnet.org/v1alpha1
+kind: GnosisVPNTestScenario
+metadata:
+  name: full-example
+  namespace: gvpn-e2e
+spec:
+  identityPoolName: piz-palu-prod       # identities and network of the clients
+  ttlSecondsAfterFinished: 3600         # a finished run is deleted after this. Default: 3600
+  client:
+    envVars:                            # environment of the client service (max 64). Default: none
+      RUST_LOG: debug
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://opentelemetry-kube-stack-hoprnet-collector.opentelemetry.svc.cluster.local:4318   # turns the metrics on
+      OTEL_METRIC_EXPORT_INTERVAL: "15000"
+    clientMemoryMax: 2G                 # memory limit of the service inside the guest. Default: no limit
+    keepRunning: OnFailure              # Never | OnFailure | Always. A run can override it. Default: Never
+    ingressPorts:                       # open to anyone; everything else is closed. Default: none
+      - { protocol: UDP, port: 51820 }
+    vm:
+      cpuCores: 2                       # Default: 2
+      memory: 4Gi                       # Default: 4Gi
+      image: europe-west3-docker.pkg.dev/hoprassociation/docker-images/gnosis-vpn-client-vm:latest   # Default: the one of the operator configuration
+      nodeSelector:                     # all labels must match. Default: any node
+        cloud.google.com/gke-nodepool: blue
+      affinity:                         # any Kubernetes affinity, copied to the pod as is. Default: none
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - { key: cloud.google.com/gke-nodepool, operator: In, values: [blue] }
+  testSpec:
+    repository: https://github.com/gnosis/gnosis_vpn-testenv.git
+    warmup:
+      seconds: 15                       # wait after the clients are Ready, 0 skips it. Default: 15
+    command: [nix, develop, -c, just, run-e2e]   # an executable of the repo (has a "/") or a command of the guest
+    args: [basic-quick, --linger, "120"]         # the run's args come after these. Default: none
+    timeoutSeconds: 1800                # per client. Default: 3600

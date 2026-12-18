@@ -9,9 +9,7 @@ identityPoolName: piz-palu-prod
 # Seconds a finished GnosisVPNTestRun is kept before the operator deletes it
 ttlSecondsAfterFinished: 3600
 
-# What of the Gnosis VPN client every scenario sets (envVars, clientMemoryMax, vm, ingressPorts). The version is set by each run.
-# envVars are the environment of the client service, e.g. its logs and its metrics (the operator then lets the pod reach the collector and
-# identifies the client by its resource attributes: network, identity, scenario and run):
+# What of the Gnosis VPN client every scenario sets
 #   envVars:
 #     RUST_LOG: debug
 #     OTEL_EXPORTER_OTLP_ENDPOINT: http://opentelemetry-kube-stack-hoprnet-collector.opentelemetry.svc.cluster.local:4318
