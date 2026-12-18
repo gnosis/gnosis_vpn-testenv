@@ -33,3 +33,66 @@ think = ["10s", "2m"]
 session = ["30m", "90m"]
 stall = "120s"
 fail = { action_fail_rate = 0.2, session_drops = 0, rx_stalls = 0 }
+
+# #46. Endpoints (env overrides): HLS_URL, UPLOAD_URL, WS_URL, HEARTBEAT_URL; all public, outside the VPN's operators.
+
+[streamer]
+# an HLS player at a fixed bitrate: a segment after the buffer ran dry is an underrun
+actions = { stream = 1 }
+stream_s = 600
+stream_kbps = 2500
+think = ["10s", "2m"]
+session = ["30m", "60m"]
+fail = { action_fail_rate = 0.1, session_drops = 0, rx_stalls = 0 }
+
+[uploader]
+# 200 MB POSTs; no progress for `stall` is a stall
+actions = { upload = 1 }
+upload_mb = 200
+stall = "120s"
+think = ["30s", "3m"]
+session = ["30m", "60m"]
+fail = { action_fail_rate = 0.1, session_drops = 0, rx_stalls = 0 }
+
+[chatty]
+# small HTTPS requests and uncached DNS lookups beside one long-lived WebSocket
+actions = { chatty = 1 }
+chatty_s = 300
+think = ["5s", "30s"]
+session = ["20m", "60m"]
+fail = { action_fail_rate = 0.1, session_drops = 0, rx_stalls = 0 }
+
+[idler]
+# connected for hours, a heartbeat every 30 s: catches a tunnel that dies silently or runs out of SURBs
+actions = { idle = 1 }
+idle_s = 3600
+heartbeat_s = 30
+think = ["5s", "10s"]
+session = ["2h", "4h"]
+fail = { action_fail_rate = 0.0, session_drops = 0, rx_stalls = 0 }
+
+[human]
+# a weighted day of everything; 22:00-07:00 UTC it thinks for 10-40 min between actions
+actions = { browse = 6, crawl = 2, chatty = 3, stream = 2, idle = 2, upload = 1, http_1g = 1 }
+sites = ["youtube-home", "youtube-watch", "cnn-home", "cnn-world", "wikipedia", "bbc", "github", "reddit", "amazon"]
+stream_s = 300
+chatty_s = 120
+idle_s = 600
+upload_mb = 50
+think = ["10s", "3m"]
+night = [22, 7]
+night_think = ["10m", "40m"]
+session = ["30m", "2h"]
+fail = { action_fail_rate = 0.2, session_drops = 0, rx_stalls = 0 }
+
+[chaos]
+# breaks the tunnel on purpose (exit switch mid-download, reconnect, worker restart, netem on the uplink);
+# each is judged on a heartbeat through the tunnel within chaos_recover_s
+actions = { switch_exit = 2, reconnect = 2, worker_restart = 1, netem = 2 }
+chaos_recover_s = 180
+netem_s = 60
+netem_loss = "5%"
+netem_delay = "100ms"
+think = ["1m", "3m"]
+session = ["30m", "60m"]
+fail = { action_fail_rate = 0.0, session_drops = 0, rx_stalls = 0 }

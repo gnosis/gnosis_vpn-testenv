@@ -36,6 +36,13 @@ def span(rng, pair):
     return rng.uniform(lo, hi)
 
 
+def think(cfg, hour):
+    """`night_think` replaces `think` in the `night` hours (UTC, [from, to)): a human slows down at night."""
+    lo, hi = cfg.get("night", [0, 0])
+    night = lo <= hour < hi if lo <= hi else hour >= lo or hour < hi
+    return cfg["night_think"] if night and "night_think" in cfg else cfg["think"]
+
+
 def pick(rng, weights):
     return rng.choices(list(weights), weights=list(weights.values()))[0]
 
@@ -139,6 +146,7 @@ def verdict(events, fail):
 class Ctx:
     def __init__(self, cfg, rng, out, cdp):
         self.cfg, self.rng, self.out, self.cdp, self.exit = cfg, rng, out, cdp, None
+        self.detector = None   # chaos actions switch it off while they break the tunnel
         self.stall_s = seconds(cfg.get("stall", "60s"))
         self.recover_s = seconds(cfg.get("recover", "120s"))
         self.end = math.inf    # the run's end: no action may run past it
@@ -212,7 +220,7 @@ def run(name, cfg, *, duration, seed, exit_policy, out, network, cdp_port=9222):
     events = Events(out / "events.jsonl", client=socket.gethostname(), persona=name, network=network, seed=seed,
                     client_version=client.version())
     ctx = Ctx(cfg, rng, out, f"ws://127.0.0.1:{cdp_port}/devtools/browser")
-    detector = Detector(events, ctx.stall_s, ctx.recover_s)
+    detector = ctx.detector = Detector(events, ctx.stall_s, ctx.recover_s)
     stop = threading.Event()
     threading.Thread(target=detector.watch, args=(stop,), daemon=True).start()
     sequence = list(cfg.get("sequence", []))
@@ -253,12 +261,14 @@ def run(name, cfg, *, duration, seed, exit_policy, out, network, cdp_port=9222):
                     outcome, metrics = "error", {"error": repr(e)}
                 detector.busy = False
                 cut = outcome != "ok" and time.monotonic() >= end - 1  # stopped by the run's end, not judged
-                events.emit(action, "ok" if outcome == "ok" else "cut" if cut else "fail", exit=ctx.exit, detail=outcome,
+                logged = "ok" if outcome == "ok" else "infra" if outcome == "infra" else "cut" if cut else "fail"
+                events.emit(action, logged, exit=ctx.exit, detail=outcome,
                             metrics={"secs": round(time.monotonic() - t0, 1), **metrics})
                 if sequence and not todo:
                     break
                 if not sequence:
-                    time.sleep(max(0, min(span(rng, cfg["think"]), session_end - time.monotonic())))
+                    hour = datetime.now(timezone.utc).hour
+                    time.sleep(max(0, min(span(rng, think(cfg, hour)), session_end - time.monotonic())))
             detector.arm(None)
             ok = client.disconnect(cfg.get("disconnect_timeout_s", 60))
             events.emit("disconnect", "ok" if ok else "fail", exit=ctx.exit)
