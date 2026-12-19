@@ -2,8 +2,11 @@
 network     = "piz-palu-prod"
 duration    = "10m"
 seed        = 30
-testenv_ref = "main"
+testenv_ref = "em/personas-client-main"
 stagger     = "15s"
+geo_dispersion = 2
+client_version = "snapshot"
+client_bin     = "main"
 
 [[group]]
 persona = "browser"

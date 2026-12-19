@@ -1,11 +1,13 @@
 """Fleet on the gitops gvpn-e2e workflow (Proxmox DynamicVMs): one `gvpn-e2e-run` per spec group, all in parallel, then the
 fleet report from what each VM printed (scripts/gvpn-e2e/persona-run.sh)."""
 import base64
+import hashlib
 import io
 import json
 import math
 import subprocess
 import tarfile
+import tempfile
 import time
 import tomllib
 import urllib.request
@@ -18,6 +20,8 @@ REPO = Path(__file__).resolve().parent.parent
 STEP = REPO / "scripts/gvpn-e2e/persona-run.sh"
 BLOKLI = {"piz-palu-prod": "https://blokli.piz-palu.gnosisvpn.io"}
 MANIFEST = "https://download.gnosisvpn.io/manifests/linux-amd64.json"
+CLIENT_REPO, TESTENV_GH = "gnosis/gnosis_vpn-client", "gnosis/gnosis_vpn-testenv"
+CLIENT_BIN = "gnosis_vpn-client-x86_64-linux"  # the artifact of the client's merge build (merge.yaml): ctl, root and worker
 BEGIN, END = "==PERSONA-RESULTS-BEGIN==", "==PERSONA-RESULTS-END=="
 MAX_CLAIM = 30
 DEFAULT_LIFETIME_S = 7200  # gvpn-e2e-run's --lifetime default: the VMs are deleted 2 h after placement
@@ -50,7 +54,53 @@ def load_spec(path, personas):
             raise ValueError(f"with stagger each launch starts {geo} clients, one per location: count {g.get('count', 1)} must be a multiple")
         if geo > g.get("count", 1):
             raise ValueError(f"geo_dispersion {geo} asks for more locations than clients in group {g['persona']} ({g.get('count', 1)})")
+    if (ref := spec.get("client_bin")) is not None and (type(ref) is not str or not ref
+                                                        or not all(c.isalnum() or c in "._/-" for c in ref)):
+        raise ValueError(f"client_bin is a gnosis_vpn-client branch, tag or commit: {ref!r}")
     return spec
+
+
+def gh(*args):
+    return subprocess.run(["gh", *args], capture_output=True, text=True, check=True, timeout=600).stdout
+
+
+def client_build(ref):
+    """(commit, run id): the newest of the last 10 commits at `ref` whose merge build succeeded; HEAD may still be building."""
+    runs = {r["headSha"]: r["databaseId"] for r in json.loads(gh(
+        "run", "list", "-R", CLIENT_REPO, "--workflow", "merge.yaml", "--status", "success", "-L", "100",
+        "--json", "databaseId,headSha"))}
+    for c in json.loads(gh("api", f"repos/{CLIENT_REPO}/commits?sha={ref}&per_page=10")):
+        # the merge build runs on the PR's head but builds its merge commit, the commit on the branch
+        for pr in json.loads(gh("api", f"repos/{CLIENT_REPO}/commits/{c['sha']}/pulls")):
+            if pr.get("merge_commit_sha") == c["sha"] and pr["head"]["sha"] in runs:
+                return c["sha"], runs[pr["head"]["sha"]]
+    raise ValueError(f"no successful merge build among the last 10 commits of {CLIENT_REPO} {ref}")
+
+
+def client_bin(ref, dry_run):
+    """(commit, url, sha256) of the client binaries at `ref`. The VMs hold no GitHub token for a CI artifact, so the
+    binaries go to a testenv prerelease (one per commit, reused) whose notes start with the tarball's sha256."""
+    commit, run_id = client_build(ref)
+    tag = f"client-bin-{commit[:12]}"
+    url = f"https://github.com/{TESTENV_GH}/releases/download/{tag}/{CLIENT_BIN}.tar.gz"
+    if dry_run:
+        return commit, url, ""
+    try:
+        return commit, url, gh("release", "view", tag, "-R", TESTENV_GH, "--json", "body", "-q", ".body").split()[0]
+    except subprocess.CalledProcessError:
+        pass
+    with tempfile.TemporaryDirectory() as d:
+        gh("run", "download", str(run_id), "-R", CLIENT_REPO, "-n", CLIENT_BIN, "-D", d)
+        tgz = Path(d) / f"{CLIENT_BIN}.tar.gz"
+        with tarfile.open(tgz, "w:gz") as t:
+            for b in ("ctl", "root", "worker"):
+                t.add(Path(d) / f"gnosis_vpn-{b}-x86_64-linux", arcname=f"gnosis_vpn-{b}")
+        digest = hashlib.sha256(tgz.read_bytes()).hexdigest()
+        notes = (f"{digest}\n\nBinaries of {CLIENT_REPO}@{commit} from https://github.com/{CLIENT_REPO}/actions/runs/{run_id},"
+                 " for persona fleets (`client_bin`).")
+        gh("release", "create", tag, str(tgz), "-R", TESTENV_GH, "--prerelease", "--title", f"client binaries {commit[:12]}",
+           "--notes", notes)
+    return commit, url, digest
 
 
 def client_version(spec):
@@ -80,6 +130,7 @@ def command(spec, g, gvpn_e2e_run, results):
            "PERSONA": g["persona"], "PERSONA_DURATION": duration or "", "PERSONA_SEED": spec.get("seed", ""),
            "PERSONA_EXIT_POLICY": g.get("exit_policy", spec.get("exit_policy", "auto")),
            "TESTENV_REF": spec.get("testenv_ref", "main"),
+           "PERSONA_CLIENT_BIN_URL": spec.get("client_bin_url", ""), "PERSONA_CLIENT_BIN_SHA256": spec.get("client_bin_sha256", ""),
            "PERSONA_LINGER_S": int(seconds(spec["linger"])) if spec.get("linger") else ""}
     # gvpn-e2e-run splits --client-env on "," and "=": such a value would shift every field after it
     if bad := [k for k, v in env.items() if any(c in str(v) for c in ",= \t\n")]:
@@ -175,6 +226,10 @@ def run(spec_path, personas, *, gvpn_e2e_run, results, dry_run):
         return 2
     spec = {**spec, "client_version": client_version(spec)}
     print(f"client {spec['client_version']}", flush=True)
+    if spec.get("client_bin"):
+        commit, url, digest = client_bin(spec["client_bin"], dry_run)
+        spec = {**spec, "client_bin_commit": commit, "client_bin_url": url, "client_bin_sha256": digest}
+        print(f"client binaries {spec['client_bin']} = {commit} from {url}", flush=True)
     results.mkdir(parents=True, exist_ok=True)
     # what a watcher (tools/fleet-tui) needs before any result: clients expected per gvpn-e2e-run, in launch order
     (results / "spec.json").write_text(json.dumps({**spec, "launches": [g.get("count", 1) for _, g in launches(spec)]}))

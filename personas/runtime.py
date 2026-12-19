@@ -122,7 +122,7 @@ def verdict(events, fail):
     """PASS / FAIL / INCONCLUSIVE from the events, against the persona's fail thresholds."""
     fail = {**DEFAULT_FAIL, **fail}
     acts = [e for e in events if e["action"] not in ("session_drop", "session_recovered", "session_lost", "rx_stall",
-                                                     "disconnect", "browser_restart")]
+                                                     "disconnect", "browser_restart", "quickprobe")]
     judged = [e for e in acts if e["outcome"] not in ("infra", "fallback", "cut")]
     failed = [e for e in judged if e["outcome"] != "ok"]
     counts = {"actions": len(judged), "failed": len(failed), "infra": sum(e["outcome"] == "infra" for e in acts),
@@ -183,6 +183,25 @@ def start_obscura(out, port):
     return p
 
 
+def quick_probe_top(events, exits, left):
+    """Quick-probes the exits one at a time, as the app does before Auto trusts one; returns those that failed."""
+    failed = set()
+    for exit_id in exits:
+        t0 = time.monotonic()
+        qp = client.quick_probe(exit_id, left(35))
+        secs = round(time.monotonic() - t0, 1)
+        if qp is None:
+            events.emit("quickprobe", "fail", exit=exit_id, detail="no result", metrics={"secs": secs})
+        elif qp["type"] == "failed":
+            failed.add(exit_id)
+            events.emit("quickprobe", "fail", exit=exit_id, detail="failed", error=qp.get("error"), metrics={"secs": secs})
+        else:
+            slots = ((qp.get("load") or {}).get("slots") or {}).get("available")
+            events.emit("quickprobe", "ok", exit=exit_id,
+                        metrics={"secs": secs, "status_rtt": qp.get("status_rtt"), "slots": slots})
+    return failed
+
+
 def connect_auto(events, policy, cfg, end=math.inf):
     """Connects as a user would: the policy's exit, or Auto's pick falling back to the next ranked one."""
     left = lambda secs: max(1, int(min(secs, end - time.monotonic())))  # noqa: E731
@@ -193,7 +212,10 @@ def connect_auto(events, policy, cfg, end=math.inf):
         if policy.startswith("spread:") and ranked:  # client i of a fleet starts at rank i, so a group spreads out
             k = int(policy.split(":")[1]) % len(ranked)
             ranked = ranked[k:] + ranked[:k]
-        candidates = ranked[:EXIT_FALLBACKS + 1]
+        failed = quick_probe_top(events, ranked[:cfg.get("quickprobe_top", 3)], left)
+        if policy == "auto":  # the checks feed the quality score
+            ranked = [e["id"] for e in client.ranked_exits(client.status())]
+        candidates = [e for e in ranked if e not in failed][:EXIT_FALLBACKS + 1]
         if not candidates:
             events.emit("connect", "infra", error="no routable, graded exit")
             return None
