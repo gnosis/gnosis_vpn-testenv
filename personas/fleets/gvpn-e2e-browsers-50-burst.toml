@@ -1,0 +1,18 @@
+# browsers-50-geo without the stagger: all 50 pool identities as browsers on the app's Auto exit, 20 min, over 2 host
+# locations, the 2 claims started at once (25 on Proxmox, 25 on GCE: the whole capacity).
+network        = "piz-palu-prod"
+duration       = "20m"
+seed           = 50
+testenv_ref    = "main"
+client_bin     = "main"
+geo_dispersion = 2
+client_version = "snapshot"
+
+# two groups only because a group may hold at most 30 (one claim)
+[[group]]
+persona = "browser"
+count   = 26
+
+[[group]]
+persona = "browser"
+count   = 24
