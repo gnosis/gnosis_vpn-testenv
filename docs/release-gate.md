@@ -18,15 +18,20 @@ Spec: [`personas/fleets/gvpn-e2e-release-gate.toml`](../personas/fleets/gvpn-e2e
 
 | clients | persona | where | what it does |
 |---|---|---|---|
+| 1 | `downloader` | Proxmox, launched first | 90 min of big pulls: the newest Ubuntu live-server ISO (3 GiB, sha256 checked), 1 GB, 4 × 100 MB at once |
 | 20 | `basic` | 2 host locations (Proxmox Helsinki, GCE Frankfurt), one per location per launch | the release tour once: sites, crawl, speed test, ping, then 3 × 100 MB |
-| 1 | `downloader` | Proxmox | until the end: the Ubuntu cloud image (580 MiB, sha256 checked), 1 GB, 4 × 100 MB at once |
 
 - **Client:** the `snapshot` channel. The workflow installs it from `download.gnosisvpn.io`. The report header shows
   the version each client actually ran (`installed:`), since the channel can move during a run.
-- **Launches:** one launch every 30 s, 2 `basic` clients per launch, so the 20 come up in 10 launches over 4.5 min.
-  Then the downloader starts. A burst of 20 at once would hit the payment relayer and the placement together.
+- **Why the downloader:** a 3 GiB pull spends the client's PIX allocation, so the client has to allocate again
+  mid-transfer, while the `basic` users load the network. It runs 90 min so at least one pull ends inside the run:
+  a pull cut by the run's end is not judged, and with nothing judged the downloader is INCONCLUSIVE. The gate
+  doesn't check the re-allocation itself yet; a drop or stall during it fails the downloader.
+- **Launches:** the downloader first, then every 30 s a launch of 2 `basic` clients, so the 20 come up in 10 launches
+  over 5 min. A burst of 20 at once would hit the payment relayer and the placement together.
 - **Exits:** each client takes the app's Auto exit (quick probe of the top 3 exits first).
-- **Duration:** 30 min. It's a hard cap: an action still running then is logged as `cut` and not judged.
+- **Duration:** 30 min for `basic`, 90 min for the downloader. It's a hard cap: an action still running then is
+  logged as `cut` and not judged.
 
 ## Verdict
 
@@ -66,12 +71,12 @@ Before starting anything, the gate checks the script, kubectl access and gcloud,
 
 ## Time and cost
 
-- **Launch to verdict:** about 45 to 55 min. Placement and VM boot take 4 to 7 min per launch, the clients run
-  30 min, and collecting the logs takes 3 to 5 min. This is an estimate from the 50-browser runs; to be replaced by
-  the first measured gate run.
+- **Launch to verdict:** about 100 min, set by the downloader: VM boot 4 to 7 min, 90 min of pulls, then 3 to 5 min
+  to collect the logs. The `basic` clients are done after about 45 min. This is an estimate; to be replaced by the
+  first measured gate run.
 - **Identities:** 21 of the 50 in the pool. Another fleet started during the gate can make claims fail, so don't run
   two at once.
-- **Cost:** about half the `basic` clients run on paid GCE VMs for about an hour. Every client pays its relay tickets
+- **Cost:** about half the `basic` clients run on paid GCE VMs for about 45 min. Every client pays its relay tickets
   from the shared Safe. To be measured on the first run.
 
 ## Changing the gate

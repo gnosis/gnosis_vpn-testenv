@@ -13,8 +13,9 @@ nix develop -c just persona browser --exit-policy <exit id>
 ```
 
 Definitions live in `personas.toml`; actions in `actions.py`: `tour`, `browse`,
-`crawl`, `http_1g`, `http_parallel`, `ubuntu_image` (the Ubuntu cloud image over
-HTTPS, 580 MiB, hashed while it streams and checked against `SHA256SUMS`),
+`crawl`, `http_1g`, `http_parallel`, `ubuntu_image` (the newest Ubuntu
+live-server ISO over HTTPS, 3 GiB, hashed while it streams and checked against
+`SHA256SUMS`; big so the PIX allocation runs out and is made again),
 `torrent` (the newest Ubuntu live-server ISO over BitTorrent, 3 GiB, checked the
 same way, deleted after). The `downloader` doesn't torrent; the `torrent`
 persona does nothing else.

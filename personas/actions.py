@@ -23,8 +23,7 @@ E2E = Path(__file__).resolve().parent.parent / "e2e"
 URL_100M = os.environ.get("DOWNLOAD_URL", "https://cachefly.cachefly.net/100mb.test")
 URL_1G = os.environ.get("DOWNLOAD_1G_URL", "https://fsn1-speed.hetzner.com/1GB.bin")
 UBUNTU = os.environ.get("UBUNTU_RELEASES", "https://releases.ubuntu.com")
-# the 580 MiB cloud image, not the 3 GiB ISO: at tunnel speeds (1 GB in ~15 min) the ISO outlasts a gate run
-UBUNTU_IMAGE = os.environ.get("UBUNTU_IMAGE_URL", "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img")
+UBUNTU_IMAGE = os.environ.get("UBUNTU_IMAGE_URL", "")  # empty: the newest live-server ISO under UBUNTU
 HLS = os.environ.get("HLS_URL", "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8")
 UPLOAD_URL = os.environ.get("UPLOAD_URL", "https://speed.cloudflare.com/__up")
 HEARTBEAT_URL = os.environ.get("HEARTBEAT_URL", "https://www.gstatic.com/generate_204")
@@ -120,16 +119,23 @@ def http_parallel(ctx):
 
 
 def ubuntu_image(ctx):
-    """An Ubuntu image over HTTPS, hashed as it streams and checked against its SHA256SUMS: nothing lands on disk."""
-    url = ctx.cfg.get("ubuntu_image", UBUNTU_IMAGE)
+    """The newest Ubuntu live-server ISO (3 GiB) over HTTPS, hashed as it streams and checked against SHA256SUMS, nothing
+    on disk. Big on purpose: a long pull spends the client's PIX allocation, so it has to allocate again mid-transfer."""
+    url = ctx.cfg.get("ubuntu_image") or UBUNTU_IMAGE or f"{UBUNTU}/{ctx.cfg.get('ubuntu_series', 'noble')}/"
     base, name = url.rsplit("/", 1)
     try:
         sums = urllib.request.urlopen(f"{base}/SHA256SUMS", timeout=60).read().decode()
     except OSError as e:
         return "error", {"image": name, "error": f"SHA256SUMS: {e}"}
-    if not (m := re.search(rf"^([0-9a-f]{{64}}) \*?{re.escape(name)}$", sums, re.M)):
+    if name:
+        m = re.search(rf"^([0-9a-f]{{64}}) \*?{re.escape(name)}$", sums, re.M)
+        found = (name, m.group(1)) if m else None
+    else:
+        found = latest_iso(sums, ctx.cfg.get("ubuntu_flavour", "live-server-amd64"))
+    if not found:
         return "error", {"image": name, "error": "not in SHA256SUMS"}
-    max_s, digest = ctx.cap(ctx.cfg.get("ubuntu_image_max_s", 1800)), hashlib.sha256()
+    name, sha = found
+    url, max_s, digest = f"{base}/{name}", ctx.cap(ctx.cfg.get("ubuntu_image_max_s", 3600)), hashlib.sha256()
     with subprocess.Popen(["curl", "-sS", "--max-time", str(max_s), "-w", "%{stderr}%{json}", url],
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE) as p:
         for chunk in iter(lambda: p.stdout.read(1 << 20), b""):
@@ -140,7 +146,7 @@ def ubuntu_image(ctx):
     except ValueError:
         w = {}
     outcome, metrics = curl_result(p.returncode, w)
-    if outcome == "ok" and digest.hexdigest() != m.group(1):
+    if outcome == "ok" and digest.hexdigest() != sha:
         outcome = "checksum"
     return outcome, {"image": name, **metrics}
 

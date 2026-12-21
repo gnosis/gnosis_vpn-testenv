@@ -1,5 +1,6 @@
-# The release gate (docs/release-gate.md): `just release-gate`. 20 basic users on 2 host locations, a launch of 2 (one
-# per location) every 30 s, then 1 downloader on Proxmox loading its exit. Passes only if every client passes.
+# The release gate (docs/release-gate.md): `just release-gate`. 1 downloader on Proxmox first, pulling 3 GiB ISOs so its
+# PIX allocation runs out and is made again mid-transfer, then 20 basic users on 2 host locations, a launch of 2 (one
+# per location) every 30 s. Passes only if every client passes.
 network        = "piz-palu-prod"
 duration       = "30m"
 seed           = 20
@@ -7,12 +8,15 @@ testenv_ref    = "main"
 client_version = "snapshot"
 stagger        = "30s"
 
-[[group]]
-persona        = "basic"
-count          = 20
-geo_dispersion = 2
-
+# 90 min, so at least one pull ends inside the run: a pull cut by the run's end is not judged, and with nothing judged
+# the downloader is INCONCLUSIVE
 [[group]]
 persona        = "downloader"
 count          = 1
 geo_dispersion = 0
+duration       = "90m"
+
+[[group]]
+persona        = "basic"
+count          = 20
+geo_dispersion = 2

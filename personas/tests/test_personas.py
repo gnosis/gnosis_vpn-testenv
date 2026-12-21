@@ -163,15 +163,19 @@ def test_the_ubuntu_image_streams_through_curl_and_is_checked_against_its_sha256
     assert actions.ubuntu_image(ctx)[0] == "checksum"
     sums["line"] = "ab" * 32 + " *other.img\n"
     assert actions.ubuntu_image(ctx)[0] == "error"
+    sums["line"] = (hashlib.sha256(b"image-bytes").hexdigest() + " *ubuntu-24.04.5-live-server-amd64.iso\n"
+                    + "ab" * 32 + " *ubuntu-24.04.4-live-server-amd64.iso\n")
+    outcome, m = actions.ubuntu_image(runtime.Ctx({}, random.Random(1), tmp_path, ""))
+    assert outcome == "ok" and m["image"] == "ubuntu-24.04.5-live-server-amd64.iso"  # the newest ISO by default
 
 
-def test_the_release_gate_launches_basic_in_pairs_then_one_downloader_on_proxmox():
+def test_the_release_gate_launches_one_downloader_on_proxmox_then_basic_in_pairs():
     from personas import gvpn_e2e
 
     personas = runtime.load_personas(HERE.parent / "personas.toml")
     spec = gvpn_e2e.load_spec(HERE.parent / "fleets" / "gvpn-e2e-release-gate.toml", personas)
     runs = [(g["persona"], g["count"], g["geo_dispersion"]) for _, g in gvpn_e2e.launches(spec)]
-    assert runs == [("basic", 2, 2)] * 10 + [("downloader", 1, 0)]
+    assert runs == [("downloader", 1, 0)] + [("basic", 2, 2)] * 10  # the downloader first: its pull spans the whole gate
     assert "torrent" not in personas["downloader"]["actions"] and personas["torrent"]["actions"] == {"torrent": 1}
 
 
