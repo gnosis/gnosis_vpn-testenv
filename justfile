@@ -445,6 +445,17 @@ test-scripts:
 persona *args:
     python3 -m personas run {{ args }}
 
+# the release gate on gvpn-e2e (docs/release-gate.md): 20 basic users on 2 sites and 1 downloader against the snapshot
+# client; exit 0 PASS, 1 FAIL, 3 INCONCLUSIVE. e.g. just release-gate --dry-run, just release-gate --client-version 1.6.0
+release-gate *args:
+    #!/usr/bin/env bash
+    set -u
+    out=fleet-runs/release-gate-$(date -u +%Y%m%dT%H%M%SZ)
+    python3 -m personas gvpn-e2e personas/fleets/gvpn-e2e-release-gate.toml --results "$out" {{ args }}
+    rc=$?
+    [ -f "$out/fleet-report.md" ] && cat "$out/fleet-report.md"
+    exit $rc
+
 # ─── Metrics ─────────────────────────────────────────────────────────────────
 
 # Start otelcol (OTLP HTTP on 127.0.0.1:4318) and VictoriaMetrics (PromQL UI on :8428)

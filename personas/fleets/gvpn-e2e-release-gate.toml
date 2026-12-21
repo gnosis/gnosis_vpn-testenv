@@ -1,0 +1,18 @@
+# The release gate (docs/release-gate.md): `just release-gate`. 20 basic users on 2 host locations, a launch of 2 (one
+# per location) every 30 s, then 1 downloader on Proxmox loading its exit. Passes only if every client passes.
+network        = "piz-palu-prod"
+duration       = "30m"
+seed           = 20
+testenv_ref    = "main"
+client_version = "snapshot"
+stagger        = "30s"
+
+[[group]]
+persona        = "basic"
+count          = 20
+geo_dispersion = 2
+
+[[group]]
+persona        = "downloader"
+count          = 1
+geo_dispersion = 0

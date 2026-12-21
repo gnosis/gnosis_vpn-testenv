@@ -28,7 +28,16 @@ session = ["20m", "60m"]
 fail = { action_fail_rate = 0.2, session_drops = 0, rx_stalls = 0 }
 
 [downloader]
-actions = { torrent = 2, http_1g = 2, http_parallel = 1 }
+# plain HTTPS pulls; BitTorrent is the `torrent` persona, since a swarm can starve for reasons that are not the VPN
+actions = { ubuntu_image = 2, http_1g = 2, http_parallel = 1 }
+think = ["10s", "2m"]
+session = ["30m", "90m"]
+stall = "120s"
+fail = { action_fail_rate = 0.2, session_drops = 0, rx_stalls = 0 }
+
+[torrent]
+# the newest Ubuntu live-server ISO over BitTorrent, again and again
+actions = { torrent = 1 }
 think = ["10s", "2m"]
 session = ["30m", "90m"]
 stall = "120s"

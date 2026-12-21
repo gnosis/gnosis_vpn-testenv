@@ -1,0 +1,80 @@
+# Release gate
+
+Run this before a Gnosis VPN client release. The gate runs a fleet of real clients on `piz-palu-prod` through the
+gitops gvpn-e2e workflow. It passes only if every client passes.
+
+```sh
+just release-gate --dry-run                   # prints the 11 gvpn-e2e-run calls, starts nothing
+just release-gate                             # the snapshot build
+just release-gate --client-version 1.6.0      # a release, or stable
+```
+
+Exit code: 0 PASS, 1 FAIL, 2 cannot start (setup, see below), 3 INCONCLUSIVE. At the end it prints `fleet-report.md`.
+All results go to `fleet-runs/release-gate-<UTC time>/`.
+
+## What it runs
+
+Spec: [`personas/fleets/gvpn-e2e-release-gate.toml`](../personas/fleets/gvpn-e2e-release-gate.toml).
+
+| clients | persona | where | what it does |
+|---|---|---|---|
+| 20 | `basic` | 2 host locations (Proxmox Helsinki, GCE Frankfurt), one per location per launch | the release tour once: sites, crawl, speed test, ping, then 3 × 100 MB |
+| 1 | `downloader` | Proxmox | until the end: the Ubuntu cloud image (580 MiB, sha256 checked), 1 GB, 4 × 100 MB at once |
+
+- **Client:** the `snapshot` channel. The workflow installs it from `download.gnosisvpn.io`. The report header shows
+  the version each client actually ran (`installed:`), since the channel can move during a run.
+- **Launches:** one launch every 30 s, 2 `basic` clients per launch, so the 20 come up in 10 launches over 4.5 min.
+  Then the downloader starts. A burst of 20 at once would hit the payment relayer and the placement together.
+- **Exits:** each client takes the app's Auto exit (quick probe of the top 3 exits first).
+- **Duration:** 30 min. It's a hard cap: an action still running then is logged as `cut` and not judged.
+
+## Verdict
+
+Each client gets PASS, FAIL or INCONCLUSIVE. The gate is PASS only if all 21 clients are PASS.
+
+| persona | FAIL when |
+|---|---|
+| `basic` | the tour fails: one of wikipedia, bbc, github or amazon doesn't load, or the harness dies. Also any session drop or rx stall (wg rx flat for 60 s). |
+| `downloader` | more than 20 % of its downloads fail (not HTTP 200, 0 bytes, cut off, checksum mismatch). Also any session drop or rx stall (120 s). |
+
+- **INCONCLUSIVE:** an infra event (the client never got going, for example the node wasn't registered or the
+  preflight failed), or nothing ran. A client with no results at all counts as MISSING, which is never a pass.
+- **On INCONCLUSIVE:** run it again. If it repeats, look at the `why` column and the VM logs before blaming the client.
+- **On FAIL:** don't release. Open an issue with `fleet-report.md` attached and the guests that failed. Each VM's
+  `report.md`, `events.jsonl` and client logs are in `fleet-runs/release-gate-<ts>/<workflow>/vm-<i>/`.
+
+Persona details and failure modes for every action: [`personas/README.md`](../personas/README.md) and
+[`docs/personas-design.md`](personas-design.md).
+
+## Setup (once)
+
+1. Your Google address is in `runners` in hoprnet/gitops `argocd/apps/gvpn-e2e-tests/values-prod.yaml`. Ask the
+   gvpn-e2e owner to add it.
+2. hoprnet/gitops is checked out next to this repo (`../gitops`). The gate calls `../gitops/scripts/gvpn-e2e-run`.
+3. The VPN (Headscale) is up. On Linux: `tailscale up --accept-routes`.
+4. Credentials, in the gitops dev shell:
+
+```sh
+cd ../gitops && nix develop
+gcloud auth login
+gcloud container clusters get-credentials gke-prod --region europe-west3 --project hopr-prod --internal-ip
+```
+
+Then run the gate from this repo, still in that shell: `cd ../gnosis_vpn-testenv && just release-gate`.
+
+Before starting anything, the gate checks the script, kubectl access and gcloud, and it says which one is missing.
+
+## Time and cost
+
+- **Launch to verdict:** about 45 to 55 min. Placement and VM boot take 4 to 7 min per launch, the clients run
+  30 min, and collecting the logs takes 3 to 5 min. This is an estimate from the 50-browser runs; to be replaced by
+  the first measured gate run.
+- **Identities:** 21 of the 50 in the pool. Another fleet started during the gate can make claims fail, so don't run
+  two at once.
+- **Cost:** about half the `basic` clients run on paid GCE VMs for about an hour. Every client pays its relay tickets
+  from the shared Safe. To be measured on the first run.
+
+## Changing the gate
+
+The spec is what the gate is: change it in a reviewed PR, never on the command line. The VMs clone `testenv_ref`
+(`main`), so changes to personas or actions only reach the gate after they merge.

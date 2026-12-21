@@ -2,7 +2,8 @@
 
 One persona drives one Gnosis VPN client on this machine (a guest of the fleet,
 or a host running the client) and judges it from what it did. Design and the
-fleet spec: [docs/personas-design.md](../docs/personas-design.md).
+fleet spec: [docs/personas-design.md](../docs/personas-design.md). The release
+gate (`just release-gate`) is a fleet of them: [docs/release-gate.md](../docs/release-gate.md).
 
 ```sh
 nix develop -c just persona basic                       # the release-gate tour once, the app's Auto exit
@@ -12,8 +13,11 @@ nix develop -c just persona browser --exit-policy <exit id>
 ```
 
 Definitions live in `personas.toml`; actions in `actions.py`: `tour`, `browse`,
-`crawl`, `http_1g`, `http_parallel`, `torrent` (the newest Ubuntu live-server
-ISO, 3.7 GiB, checked against `SHA256SUMS`, deleted after).
+`crawl`, `http_1g`, `http_parallel`, `ubuntu_image` (the Ubuntu cloud image over
+HTTPS, 580 MiB, hashed while it streams and checked against `SHA256SUMS`),
+`torrent` (the newest Ubuntu live-server ISO over BitTorrent, 3 GiB, checked the
+same way, deleted after). The `downloader` doesn't torrent; the `torrent`
+persona does nothing else.
 
 More personas (#46), each on public endpoints (`HLS_URL`, `UPLOAD_URL`,
 `WS_URL`, `HEARTBEAT_URL` override them):

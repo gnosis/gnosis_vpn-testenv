@@ -63,7 +63,7 @@ session = ["20m", "60m"]      # connected time, then disconnect and reconnect (#
 fail    = { action_error_rate = 0.2, session_drops = 0 }
 
 [downloader]
-actions = { torrent = 2, http_1g = 2, http_parallel = 1 }
+actions = { ubuntu_image = 2, http_1g = 2, http_parallel = 1 }   # BitTorrent: the `torrent` persona
 think   = ["10s", "2m"]
 session = ["30m", "90m"]
 fail    = { stall_s = 60, session_drops = 0 }
@@ -82,6 +82,7 @@ Plain functions `action(ctx) -> outcome`, one event each.
 | `tour`                     | the run.sh tour in Python: full harness pass (sites, crawl, speedtest, ping), then 3 x 100 MB; judged by the release-gate rule                                                  |
 | `browse`, `crawl`          | `node e2e/harness.mjs` with `HARNESS_ACTION=visit\|crawl`: new single-action mode, obscura started once per persona                                                             |
 | `http_1g`, `http_parallel` | curl, `-w '%{json}'`; parallel = k transfers at once                                                                                                                            |
+| `ubuntu_image`             | curl on the Ubuntu cloud image (580 MiB, `UBUNTU_IMAGE_URL`), hashed while it streams, SHA256 checked against `SHA256SUMS`; nothing written to disk                              |
 | `torrent`                  | `aria2c` on the Ubuntu live-server ISO torrent (3.7 GiB): `--seed-time=0`, capped upload, SHA256 checked against `SHA256SUMS`, file deleted after                               |
 | more (#46)                 | `stream`, `upload`, `chatty`, `idle` on public endpoints; chaos (`switch_exit`, `reconnect`, `worker_restart`, `netem`) judged on recovery. Calls (UDP echo, WebRTC) still open |
 

@@ -23,6 +23,8 @@ E2E = Path(__file__).resolve().parent.parent / "e2e"
 URL_100M = os.environ.get("DOWNLOAD_URL", "https://cachefly.cachefly.net/100mb.test")
 URL_1G = os.environ.get("DOWNLOAD_1G_URL", "https://fsn1-speed.hetzner.com/1GB.bin")
 UBUNTU = os.environ.get("UBUNTU_RELEASES", "https://releases.ubuntu.com")
+# the 580 MiB cloud image, not the 3 GiB ISO: at tunnel speeds (1 GB in ~15 min) the ISO outlasts a gate run
+UBUNTU_IMAGE = os.environ.get("UBUNTU_IMAGE_URL", "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img")
 HLS = os.environ.get("HLS_URL", "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8")
 UPLOAD_URL = os.environ.get("UPLOAD_URL", "https://speed.cloudflare.com/__up")
 HEARTBEAT_URL = os.environ.get("HEARTBEAT_URL", "https://www.gstatic.com/generate_204")
@@ -93,6 +95,10 @@ def curl_download(url, max_time):
         rc, w = r.returncode, json.loads(r.stdout or "{}")
     except (subprocess.TimeoutExpired, ValueError):
         rc, w = 28, {}
+    return curl_result(rc, w)
+
+
+def curl_result(rc, w):
     size = int(w.get("size_download") or 0)
     outcome = classify(rc, int(w.get("http_code") or 0), size)
     return outcome, {"bytes": size, "mbps": round(float(w.get("speed_download") or 0) * 8 / 1e6, 2),
@@ -111,6 +117,32 @@ def http_parallel(ctx):
     bad = [o for o, _ in runs if o != "ok"]
     return (bad[0] if bad else "ok"), {"transfers": n, "mbps_total": round(sum(m["mbps"] for _, m in runs), 2),
                                        "mbps_each": [m["mbps"] for _, m in runs], "outcomes": [o for o, _ in runs]}
+
+
+def ubuntu_image(ctx):
+    """An Ubuntu image over HTTPS, hashed as it streams and checked against its SHA256SUMS: nothing lands on disk."""
+    url = ctx.cfg.get("ubuntu_image", UBUNTU_IMAGE)
+    base, name = url.rsplit("/", 1)
+    try:
+        sums = urllib.request.urlopen(f"{base}/SHA256SUMS", timeout=60).read().decode()
+    except OSError as e:
+        return "error", {"image": name, "error": f"SHA256SUMS: {e}"}
+    if not (m := re.search(rf"^([0-9a-f]{{64}}) \*?{re.escape(name)}$", sums, re.M)):
+        return "error", {"image": name, "error": "not in SHA256SUMS"}
+    max_s, digest = ctx.cap(ctx.cfg.get("ubuntu_image_max_s", 1800)), hashlib.sha256()
+    with subprocess.Popen(["curl", "-sS", "--max-time", str(max_s), "-w", "%{stderr}%{json}", url],
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as p:
+        for chunk in iter(lambda: p.stdout.read(1 << 20), b""):
+            digest.update(chunk)
+        err = p.stderr.read().decode(errors="replace")
+    try:
+        w = json.loads(err[err.index("{"):])
+    except ValueError:
+        w = {}
+    outcome, metrics = curl_result(p.returncode, w)
+    if outcome == "ok" and digest.hexdigest() != m.group(1):
+        outcome = "checksum"
+    return outcome, {"image": name, **metrics}
 
 
 # [#0be1c1 1.7MiB/3.7GiB(0%) CN:1 SD:0 DL:84KiB ETA:13h6m6s]
@@ -532,6 +564,6 @@ def netem(ctx):
     return ("ok" if metrics["recover_s"] is not None else "no_recovery"), metrics
 
 
-ACTIONS = {f.__name__: f for f in (browse, crawl, http_1g, http_parallel, torrent, tour, stream, upload, chatty,
+ACTIONS = {f.__name__: f for f in (browse, crawl, http_1g, http_parallel, ubuntu_image, torrent, tour, stream, upload, chatty,
                                        idle, switch_exit, reconnect, worker_restart, netem)}
 BROWSER_ACTIONS = {"browse", "crawl", "tour"}

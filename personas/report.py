@@ -33,6 +33,8 @@ def note(action, m):
         return f"{m.get('iso')} peers<={m.get('max_peers')} peak {m.get('peak_mbps')} Mbps"
     if action == "http_parallel":
         return f"{m.get('transfers')}x100MB {m.get('outcomes')}"
+    if action == "ubuntu_image":
+        return m.get("image")
     if action == "stream":
         return f"{m.get('underruns')} underruns, rebuffer {m.get('rebuffer_s')}s, startup {m.get('startup_s')}s"
     if action == "chatty":
@@ -151,7 +153,10 @@ def write_fleet(out, spec, clients):
         lines.append([c["guest"], c["persona"], c["seed"], lab, n.get("actions"), n.get("failed"),
                       n.get("session_drops"), n.get("rx_stalls"), n.get("infra"), ",".join(exits),
                       "; ".join(v.get("reasons", [])) or (f"rc {c['rc']}" if not v else "")])
+    # a channel (snapshot, stable) can move during a run: what the clients reported is what was tested
+    installed = sorted({r["client_version"] for r in rows if r.get("client_version")})
     head = [f"# Fleet {spec.get('network')}: {label}", "",
+            f"client {spec.get('client_version', '?')} (installed: {', '.join(installed) or 'unknown'}), "
             f"duration {spec.get('duration', 'one sequence')}, seed {spec.get('seed')}, "
             f"exit policy {spec.get('exit_policy', 'auto')}, {len(clients)} clients", "", "## Clients", "",
             *table(["guest", "persona", "seed", "verdict", "actions", "failed", "drops", "stalls", "infra", "exits",

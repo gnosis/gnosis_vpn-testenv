@@ -142,6 +142,39 @@ def test_the_newest_iso_is_torrented():
     assert actions.latest_iso(sums, "wsl") is None
 
 
+def test_the_ubuntu_image_streams_through_curl_and_is_checked_against_its_sha256sums(tmp_path, monkeypatch):
+    import hashlib
+    import io
+    import os
+
+    curl = tmp_path / "curl"
+    curl.write_text("#!/bin/sh\nprintf image-bytes\n"
+                    "printf '{\"http_code\":200,\"size_download\":11,\"speed_download\":1000,\"time_total\":0.1}' >&2\n")
+    curl.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    sums = {"line": ""}
+    monkeypatch.setattr(actions.urllib.request, "urlopen", lambda url, timeout: io.BytesIO(sums["line"].encode()))
+    ctx = runtime.Ctx({"ubuntu_image": "https://x/noble/u.img"}, random.Random(1), tmp_path, "")
+
+    sums["line"] = hashlib.sha256(b"image-bytes").hexdigest() + " *u.img\n"
+    outcome, m = actions.ubuntu_image(ctx)
+    assert outcome == "ok" and m["image"] == "u.img" and m["bytes"] == 11
+    sums["line"] = "ab" * 32 + " *u.img\n"
+    assert actions.ubuntu_image(ctx)[0] == "checksum"
+    sums["line"] = "ab" * 32 + " *other.img\n"
+    assert actions.ubuntu_image(ctx)[0] == "error"
+
+
+def test_the_release_gate_launches_basic_in_pairs_then_one_downloader_on_proxmox():
+    from personas import gvpn_e2e
+
+    personas = runtime.load_personas(HERE.parent / "personas.toml")
+    spec = gvpn_e2e.load_spec(HERE.parent / "fleets" / "gvpn-e2e-release-gate.toml", personas)
+    runs = [(g["persona"], g["count"], g["geo_dispersion"]) for _, g in gvpn_e2e.launches(spec)]
+    assert runs == [("basic", 2, 2)] * 10 + [("downloader", 1, 0)]
+    assert "torrent" not in personas["downloader"]["actions"] and personas["torrent"]["actions"] == {"torrent": 1}
+
+
 def test_aria2_summary_line():
     m = actions.SUMMARY.search("[#0be1c1 1.7MiB/3.7GiB(0%) CN:12 SD:0 DL:2.5MiB ETA:13h6m6s]")
     assert m.group(4) == "12" and actions.to_bytes(m.group(5)) == 2.5 * 1024**2
@@ -406,7 +439,7 @@ def test_client_bin_puts_the_merge_build_of_the_newest_built_commit_on_a_testenv
     assert env["PERSONA_CLIENT_BIN_URL"] == url and env["PERSONA_CLIENT_BIN_SHA256"] == digest
 
 
-def test_a_fleet_without_cluster_access_stops_before_any_launch(tmp_path, monkeypatch):
+def test_a_fleet_without_access_stops_before_any_launch(tmp_path, monkeypatch):
     import subprocess
 
     from personas import gvpn_e2e
@@ -416,7 +449,9 @@ def test_a_fleet_without_cluster_access_stops_before_any_launch(tmp_path, monkey
     monkeypatch.setattr(gvpn_e2e.subprocess, "Popen", lambda *a, **k: pytest.fail("launched without access"))
     personas = runtime.load_personas(HERE.parent / "personas.toml")
     spec = HERE.parent / "fleets" / "gvpn-e2e-one-each.toml"
-    assert gvpn_e2e.run(spec, personas, gvpn_e2e_run="x", results=tmp_path / "r", dry_run=False) == 2
+    (script := tmp_path / "gvpn-e2e-run").touch()
+    assert gvpn_e2e.run(spec, personas, gvpn_e2e_run=str(script), results=tmp_path / "r", dry_run=False) == 2
+    assert "missing" in gvpn_e2e.preflight(str(tmp_path / "no-gitops"))
 
 
 def test_a_fleet_with_an_unpushed_testenv_ref_stops_before_any_launch(tmp_path, monkeypatch):
@@ -425,15 +460,18 @@ def test_a_fleet_with_an_unpushed_testenv_ref_stops_before_any_launch(tmp_path, 
     from personas import gvpn_e2e
 
     def run(cmd, **k):
-        ok = cmd[0] == "kubectl" or cmd[-1] == "main"
-        return subprocess.CompletedProcess(cmd, 0 if ok else 2, stdout="yes" if cmd[0] == "kubectl" else "")
+        ok = cmd[0] in ("kubectl", "gcloud") or cmd[-1] == "main"
+        out = {"kubectl": "yes", "gcloud": "someone@example.org"}.get(cmd[0], "")
+        return subprocess.CompletedProcess(cmd, 0 if ok else 2, stdout=out)
 
     monkeypatch.setattr(gvpn_e2e.subprocess, "run", run)
     monkeypatch.setattr(gvpn_e2e.subprocess, "Popen", lambda *a, **k: pytest.fail("launched an unpushed ref"))
     personas = runtime.load_personas(HERE.parent / "personas.toml")
     spec = tmp_path / "s.toml"
     spec.write_text('network = "piz-palu-prod"\ntestenv_ref = "em/not-pushed"\n[[group]]\npersona = "browser"\n')
-    assert gvpn_e2e.run(spec, personas, gvpn_e2e_run="x", results=tmp_path / "r", dry_run=False) == 2
+    (script := tmp_path / "gvpn-e2e-run").touch()
+    assert gvpn_e2e.preflight(str(script)) is None
+    assert gvpn_e2e.run(spec, personas, gvpn_e2e_run=str(script), results=tmp_path / "r", dry_run=False) == 2
     assert gvpn_e2e.ref_pushed("main")
 
 
