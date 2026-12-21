@@ -1,0 +1,20 @@
+# Every pool identity (50) as a browser on the app's Auto exit, 20 min, over 2 host locations.
+# One gvpn-e2e-run per pair (one client per location), 20 s apart: the 25 launches take 8 min,
+# less than a run lasts, so no identity is released and claimed twice.
+network        = "piz-palu-prod"
+duration       = "20m"
+seed           = 50
+testenv_ref    = "main"
+client_bin     = "main"
+stagger        = "20s"
+geo_dispersion = 2
+client_version = "snapshot"
+
+# two groups only because a group may hold at most 30 (one claim); with stagger each launch claims 2
+[[group]]
+persona = "browser"
+count   = 26
+
+[[group]]
+persona = "browser"
+count   = 24
