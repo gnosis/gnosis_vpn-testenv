@@ -1,5 +1,5 @@
 """python3 -m personas run <persona> [--duration 45m] [--seed N] [--exit-policy auto|spread:<i>|<exit id>] [--out DIR]
-python3 -m personas gvpn-e2e <spec.toml> [--client-version V] [--results DIR] [--dry-run]   (gitops gvpn-e2e workflow)
+python3 -m personas gvpn-e2e <spec.toml> [--client-version V] [--testenv-ref REF] [--results DIR] [--dry-run]   (gitops gvpn-e2e workflow)
 python3 -m personas collect <results dir> <spec.toml>
 Exit: 0 PASS, 1 FAIL, 2 usage, 3 INCONCLUSIVE."""
 import argparse
@@ -37,6 +37,7 @@ def main():
     g.add_argument("--results", type=Path, help="default fleet-runs/gvpn-e2e-<ts>")
     g.add_argument("--dry-run", action="store_true", help="print the gvpn-e2e-run calls, start nothing")
     g.add_argument("--client-version", help="overrides the spec's client_version: snapshot, stable or a version")
+    g.add_argument("--testenv-ref", help="overrides the spec's testenv_ref: the pushed branch or tag the VMs clone")
     c = sub.add_parser("collect", help="fleet report from a gvpn-e2e results dir (after a run, or to redo it)")
     c.add_argument("results", type=Path)
     c.add_argument("spec", type=Path)
@@ -48,7 +49,7 @@ def main():
     if a.cmd == "gvpn-e2e":
         results = a.results or Path("fleet-runs") / f"gvpn-e2e-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}"
         return gvpn_e2e.run(a.spec, personas, gvpn_e2e_run=a.gvpn_e2e_run, results=results, dry_run=a.dry_run,
-                            client_version_override=a.client_version)
+                            client_version_override=a.client_version, testenv_ref_override=a.testenv_ref)
     if a.cmd == "collect":
         return gvpn_e2e.collect(a.results, gvpn_e2e.load_spec(a.spec, personas))
     if a.persona not in personas:

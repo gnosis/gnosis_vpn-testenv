@@ -223,10 +223,12 @@ def ref_pushed(ref):
         return False
 
 
-def run(spec_path, personas, *, gvpn_e2e_run, results, dry_run, client_version_override=None):
+def run(spec_path, personas, *, gvpn_e2e_run, results, dry_run, client_version_override=None, testenv_ref_override=None):
     spec = load_spec(spec_path, personas)
     if client_version_override:
         spec = {**spec, "client_version": client_version_override}
+    if testenv_ref_override:
+        spec = {**spec, "testenv_ref": testenv_ref_override}
     if not dry_run and (why := preflight(gvpn_e2e_run)):
         print(f"cannot start gvpn-e2e runs: {why}", flush=True)
         return 2

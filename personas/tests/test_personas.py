@@ -500,6 +500,8 @@ def test_a_fleet_leaves_its_spec_with_the_clients_per_launch(tmp_path, monkeypat
     assert gvpn_e2e.run(spec, personas, gvpn_e2e_run="x", results=tmp_path / "r", dry_run=True) == 0
     written = json.loads((tmp_path / "r" / "spec.json").read_text())
     assert written["launches"] == [1, 1, 1] and written["client_version"] == "1.4.1" and written["duration"] == "20m"
+    gvpn_e2e.run(spec, personas, gvpn_e2e_run="x", results=tmp_path / "o", dry_run=True, testenv_ref_override="em/x")
+    assert json.loads((tmp_path / "o" / "spec.json").read_text())["testenv_ref"] == "em/x"  # a branch, the spec untouched
 
 
 def test_a_fleet_spreads_each_group_over_locations_and_refuses_a_spread_it_cannot_make(tmp_path):

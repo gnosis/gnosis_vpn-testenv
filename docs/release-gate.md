@@ -82,4 +82,5 @@ Before starting anything, the gate checks the script, kubectl access and gcloud,
 ## Changing the gate
 
 The spec is what the gate is: change it in a reviewed PR, never on the command line. The VMs clone `testenv_ref`
-(`main`), so changes to personas or actions only reach the gate after they merge.
+(`main`), so changes to personas or actions only reach the gate after they merge. To try a pushed branch before that:
+`just release-gate --testenv-ref em/my-branch`.
