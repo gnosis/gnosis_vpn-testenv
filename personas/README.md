@@ -49,6 +49,14 @@ Exit code: 0 PASS, 1 FAIL, 2 usage, 3 INCONCLUSIVE. `--exit-policy`: `auto`
 (default, the app's pick with fallback), `spread:<i>` (start at rank i) or an
 exit id. `TORRENT_WORK_DIR` moves the 3.7 GiB download off the output dir.
 
+Before each connect, `auto` and `spread` quick-probe the first `quickprobe_top`
+(persona setting, default 3, 0 skips it) exits one at a time with
+`gnosis_vpn-ctl quickprobe`, as the app does before Auto trusts an exit, and
+wait up to 35 s for each result. `auto` then ranks again, because the checks
+feed the quality score. An exit whose quick probe failed, or that has no free
+slot, is skipped. Each check is a `quickprobe` event with `status_rtt` and
+`slots`. It is reported but not judged.
+
 The client is driven through `gnosis_vpn-ctl -o json` (`GVPN_CTL` overrides the
 command); the detector reads `wg0_gnosisvpn`'s rx counter (`WG_IFACE`). The
 machine's whole traffic goes through the tunnel while a persona runs.
@@ -128,6 +136,15 @@ Per group (or spec): `exit_policy`, `duration`; per spec: `blokli_url` and
 `client_version`: `stable` (default: the newest release from the download
 manifest, resolved when the fleet starts), `snapshot`, `experimental` or a
 release such as `1.4.1`.
+
+`client_bin` (spec, e.g. `"main"`): run the binaries of a gnosis_vpn-client
+branch, tag or commit over the `client_version` package, which keeps its units
+and config. The fleet takes the newest of the branch's last 10 commits whose
+merge build succeeded, so a commit still building falls back to the one before.
+The VMs hold no GitHub token for a CI artifact, so the fleet puts the binaries
+on a prerelease `client-bin-<commit>` of this public repo, once per commit, with
+the tarball's sha256 as the first word of its notes. `gh` must be logged in with
+write access here. A dry run resolves the commit and publishes nothing.
 
 ### Results
 

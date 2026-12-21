@@ -50,6 +50,10 @@ def test_exits_rank_as_the_apps_auto():
         dest("ungraded", pct=None),
     ]}
     assert [e["id"] for e in client.ranked_exits(st)] == ["alpha", "zeta", "probing"]
+    scored = lambda id, score, state="routable": {"destination": {"id": id},  # noqa: E731
+                                                  "route_health": {"state": {"type": state}, "quality": {"score": score}}}
+    st = {"destinations": [scored("berlin", 72), scored("paris", 88), scored("oslo", 90, "check_failed"), dest("old", pct=None)]}
+    assert [e["id"] for e in client.ranked_exits(st)] == ["paris", "berlin"]  # protocol 11: highest score first
 
 
 def test_route_state_names_unrecoverable_reasons():
@@ -164,7 +168,7 @@ def fake_client(tmp_path, monkeypatch):
 
 def test_a_sequence_persona_falls_back_when_auto_pick_does_not_connect(fake_client, tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_CTL_DEAD", "a")
-    cfg = {"sequence": ["tour"], "settle_s": 0, "connect_timeout_s": 0, "dest_ready_timeout_s": 0,
+    cfg = {"sequence": ["tour"], "settle_s": 0, "connect_timeout_s": 0, "dest_ready_timeout_s": 0, "quickprobe_top": 0,
            "fail": {"action_fail_rate": 0}}
     label = runtime.run("basic", cfg, duration=None, seed=1, exit_policy="auto", out=tmp_path / "out", network="t")
     events = [json.loads(line) for line in (tmp_path / "out" / "events.jsonl").read_text().splitlines()]
@@ -223,7 +227,18 @@ def test_connects_stop_at_the_run_end_and_a_cut_one_is_not_judged(fake_client, t
     events = runtime.Events(tmp_path / "events.jsonl")
     assert runtime.connect_auto(events, "auto", {}, end=100) is None
     assert calls == [("a", 100, 100)]
-    assert [json.loads(l)["outcome"] for l in (tmp_path / "events.jsonl").read_text().splitlines()] == ["cut"]
+    evs = [json.loads(l) for l in (tmp_path / "events.jsonl").read_text().splitlines()]
+    assert [e["outcome"] for e in evs if e["action"] == "connect"] == ["cut"]
+
+
+def test_auto_quick_probes_the_top_exits_and_skips_one_that_fails(fake_client, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_CTL_EXITS", "a,b,c,d")
+    monkeypatch.setenv("FAKE_CTL_QP_FAIL", "a")
+    events = runtime.Events(tmp_path / "events.jsonl")
+    assert runtime.connect_auto(events, "auto", {"connect_timeout_s": 0, "dest_ready_timeout_s": 0}) == "b"
+    evs = [json.loads(l) for l in (tmp_path / "events.jsonl").read_text().splitlines()]
+    assert [(e["exit"], e["outcome"]) for e in evs if e["action"] == "quickprobe"] == [("a", "fail"), ("b", "ok"), ("c", "ok")]
+    assert runtime.verdict(evs, {})[2]["actions"] == 1  # a quick probe is not judged
 
 
 def test_a_dead_browser_is_restarted_and_not_judged(fake_client, tmp_path, monkeypatch):
@@ -241,7 +256,7 @@ def test_a_dead_browser_is_restarted_and_not_judged(fake_client, tmp_path, monke
     monkeypatch.setattr(runtime, "start_obscura", lambda out, port: started.pop(0))
     monkeypatch.setitem(actions.ACTIONS, "browse", lambda ctx: ("ok", {}))
     cfg = {"actions": {"browse": 1}, "think": ["0s", "0s"], "session": ["1h", "1h"], "settle_s": 0,
-           "connect_timeout_s": 0, "dest_ready_timeout_s": 0}
+           "connect_timeout_s": 0, "dest_ready_timeout_s": 0, "quickprobe_top": 0}
     label = runtime.run("browser", cfg, duration=0.3, seed=1, exit_policy="auto", out=tmp_path / "o", network="t")
     events = report.read_events(tmp_path / "o" / "events.jsonl")
     assert [e["action"] for e in events].count("browser_restart") == 1 and not started
@@ -350,6 +365,45 @@ def test_a_fleet_runs_the_newest_stable_client_unless_the_spec_names_one(monkeyp
     assert gvpn_e2e.client_version({"client_version": "stable"}) == "1.4.1"
     assert gvpn_e2e.client_version({"client_version": "snapshot"}) == "snapshot"  # pre_run resolves the channel itself
     assert gvpn_e2e.client_version({"client_version": "1.3.1"}) == "1.3.1"
+
+
+def test_client_bin_puts_the_merge_build_of_the_newest_built_commit_on_a_testenv_prerelease(tmp_path, monkeypatch):
+    import subprocess
+
+    from personas import gvpn_e2e
+
+    head, built, calls = "a" * 40, "b" * 40, []
+
+    def gh(*args):
+        calls.append(args)
+        if args[:2] == ("run", "list"):
+            return json.dumps([{"headSha": "pr-b", "databaseId": 7}])
+        if args[0] == "api" and "commits?sha=main" in args[1]:
+            return json.dumps([{"sha": head}, {"sha": built}])
+        if args[0] == "api":  # HEAD's PR is still building
+            sha = args[1].split("/")[-2]
+            return json.dumps([{"merge_commit_sha": sha, "head": {"sha": "pr-a" if sha == head else "pr-b"}}])
+        if args[:2] == ("release", "view"):
+            raise subprocess.CalledProcessError(1, "gh")
+        if args[:2] == ("run", "download"):
+            for b in ("ctl", "root", "worker"):
+                (Path(args[args.index("-D") + 1]) / f"gnosis_vpn-{b}-x86_64-linux").write_text(b)
+        return ""
+
+    monkeypatch.setattr(gvpn_e2e, "gh", gh)
+    commit, url, digest = gvpn_e2e.client_bin("main", dry_run=False)
+    assert commit == built and url.endswith(f"/client-bin-{built[:12]}/gnosis_vpn-client-x86_64-linux.tar.gz")
+    create = next(c for c in calls if c[:2] == ("release", "create"))
+    assert len(digest) == 64 and create[create.index("--notes") + 1].startswith(digest) and "--prerelease" in create
+    assert gvpn_e2e.client_bin("main", dry_run=True)[2] == ""  # a dry run publishes nothing
+    bad = tmp_path / "bad.toml"
+    bad.write_text('network = "t"\nclient_bin = "main,X=y"\n[[group]]\npersona = "downloader"\n')
+    with pytest.raises(ValueError, match="client_bin"):
+        gvpn_e2e.load_spec(bad, runtime.load_personas(HERE.parent / "personas.toml"))
+    spec = {"network": "piz-palu-prod", "client_bin_url": url, "client_bin_sha256": digest}
+    cmd = gvpn_e2e.command(spec, {"persona": "downloader"}, "x", Path("r"))
+    env = dict(kv.split("=", 1) for kv in cmd[cmd.index("--client-env") + 1].split(","))
+    assert env["PERSONA_CLIENT_BIN_URL"] == url and env["PERSONA_CLIENT_BIN_SHA256"] == digest
 
 
 def test_a_fleet_without_cluster_access_stops_before_any_launch(tmp_path, monkeypatch):

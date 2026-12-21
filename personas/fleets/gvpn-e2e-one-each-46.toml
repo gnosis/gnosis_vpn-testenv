@@ -3,7 +3,7 @@
 network        = "piz-palu-prod"
 duration       = "30m"
 seed           = 46
-testenv_ref    = "em/personas-more"
+testenv_ref    = "main"
 client_version = "snapshot"
 
 [[group]]

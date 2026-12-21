@@ -1,7 +1,7 @@
 #!/bin/bash
 # `run` script of the gitops gvpn-e2e workflow (Proxmox DynamicVMs): one persona against the client pre_run installed.
 # Settings come as --client-env (exported before every phase): PERSONA, PERSONA_DURATION, PERSONA_SEED, PERSONA_EXIT_POLICY, PERSONA_LINGER_S,
-# TESTENV_REF, GNOSISVPN_NETWORK. Stdout ends with the results as base64 tar.gz between markers (`personas collect` reads them).
+# TESTENV_REF, GNOSISVPN_NETWORK, PERSONA_CLIENT_BIN_URL and _SHA256. Stdout ends with the results as base64 tar.gz between markers (`personas collect` reads them).
 set -euo pipefail
 : "${PERSONA:?}" "${GNOSISVPN_NETWORK:?}"
 NET=$GNOSISVPN_NETWORK
@@ -49,6 +49,24 @@ printf '%s' "$pass" >"$d/hopr.pass"
 printf 'safe_address: "%s"\nmodule_address: "%s"\n' "$safe" "$module" >"$c/hopr.safe"
 chown -R "$U:$U" "$H/.local" "$H/.cache"
 chmod -R u=rwX,go= "$H/.local/share/gnosisvpn" "$H/.cache/gnosisvpn"
+# spec client_bin: the binaries of another client build over the package's, which keeps its units and config
+if [ -n "${PERSONA_CLIENT_BIN_URL:-}" ]; then
+    [[ "$PERSONA_CLIENT_BIN_URL" =~ ^https://[A-Za-z0-9./_-]+$ && "${PERSONA_CLIENT_BIN_SHA256:-}" =~ ^[0-9a-f]{64}$ ]] || {
+        echo "bad PERSONA_CLIENT_BIN_URL or PERSONA_CLIENT_BIN_SHA256" >&2
+        exit 2
+    }
+    log "client binaries $PERSONA_CLIENT_BIN_URL"
+    bin=$(mktemp -d)
+    curl -fsSL --retry 5 --retry-all-errors -o "$bin/c.tgz" "$PERSONA_CLIENT_BIN_URL"
+    echo "$PERSONA_CLIENT_BIN_SHA256  $bin/c.tgz" | sha256sum -c --status || {
+        echo "client binaries: sha256 mismatch" >&2
+        exit 2
+    }
+    tar xzf "$bin/c.tgz" -C "$bin"
+    systemctl stop gnosisvpn.service
+    install -m 0755 "$bin"/gnosis_vpn-{root,worker,ctl} /usr/bin/
+    log "$(gnosis_vpn-ctl --version 2>&1 || true)"
+fi
 chmod 0755 /usr/bin/gnosis_vpn-worker
 mkdir -p /etc/systemd/system/gnosisvpn.service.d
 printf '[Service]\nProtectHome=no\nReadWritePaths=%s\nRestart=on-failure\nRestartSec=5\n' "$H" >/etc/systemd/system/gnosisvpn.service.d/override.conf
