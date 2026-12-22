@@ -1,0 +1,13 @@
+apiVersion: hoprnet.org/v1alpha1
+kind: GnosisVPNTestCase
+metadata:
+  name: browser
+  labels:
+    {{- include "gvpn-e2e-scenarios.labels" . | nindent 4 }}
+spec:
+  repository: {{ .Values.testCase.repository }}
+  ref: {{ .Values.testCase.ref }}
+  command:
+    {{- toYaml .Values.testCase.command | nindent 4 }}
+  args: [browser, --linger, "120", --duration, 20m]
+  timeoutSeconds: 3600

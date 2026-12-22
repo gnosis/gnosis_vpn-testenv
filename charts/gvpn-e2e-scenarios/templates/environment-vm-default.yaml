@@ -1,0 +1,12 @@
+# The default virtual machine (2 cores, 4Gi), placed on any node. Its metrics are not forwarded
+apiVersion: hoprnet.org/v1alpha1
+kind: GnosisVPNTestEnvironment
+metadata:
+  name: vm-default
+  labels:
+    {{- include "gvpn-e2e-scenarios.labels" . | nindent 4 }}
+spec:
+  cpuCores: 2
+  memory: 4Gi
+  ingressPorts:
+    - { protocol: UDP, port: 51820 }

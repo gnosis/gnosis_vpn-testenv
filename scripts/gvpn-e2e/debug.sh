@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Opens a shell in the guest of a GnosisVPNTestRun, through the QEMU guest agent (the VMs have no SSH).
 #
-#   scripts/gvpn-e2e/debug.sh <scenario> [replica] [command...]
+#   scripts/gvpn-e2e/debug.sh <scenario> [execution] [command...]
 #
-# The run is the first (oldest) GnosisVPNTestRun of the scenario, and the client is its replica number `replica` (0 is the first, the default). Without a command it reads commands from the
+# The run is the first (oldest) GnosisVPNTestRun of the scenario, and the client is its execution number `execution` (0 is the first, the default). Without a command it reads commands from the
 # terminal, runs each one as root in the guest and prints its output; `exit` or ctrl-d ends it. With a command it runs it and exits.
 #
 # The guest is only reachable while its machine runs. A finished test powers it off, so debug a failure with a run that keeps it up:
-#   spec.client.keepRunning: OnFailure     (or Always), in the GnosisVPNTestRun or in the scenario
+#   spec.keepRunning: OnFailure     (or Always), in the GnosisVPNTestRun
 # A machine that is kept running also has a real terminal, on its serial console (no SSH). Its user is ubuntu, and the password is in the Secret <client>-console:
 #   kubectl -n <namespace> get secret <client>-console -o jsonpath='{.data.password}' | base64 -d
 #   virtctl console -n <namespace> <client>          (ctrl-] to leave)
@@ -16,15 +16,15 @@ set -euo pipefail
 
 namespace="${GVPN_E2E_NAMESPACE:-gvpn-e2e}"
 scenario="${1:-}"
-replica="${2:-0}"
-[ -n "$scenario" ] || { echo "usage: $0 <scenario> [replica] [command...]" >&2; exit 2; }
-[[ "$replica" =~ ^[0-9]+$ ]] || { echo "The replica must be a number (0 is the first), not '$replica'" >&2; exit 2; }
+execution="${2:-0}"
+[ -n "$scenario" ] || { echo "usage: $0 <scenario> [execution] [command...]" >&2; exit 2; }
+[[ "$execution" =~ ^[0-9]+$ ]] || { echo "The execution must be a number (0 is the first), not '$execution'" >&2; exit 2; }
 shift $(($# < 2 ? $# : 2))
 
 run=$(kubectl -n "$namespace" get gnosisvpntestruns -o json |
     jq -r --arg scenario "$scenario" '[.items[] | select(.spec.scenarioName == $scenario)] | sort_by(.metadata.creationTimestamp) | first | .metadata.name // empty')
 [ -n "$run" ] || { echo "No GnosisVPNTestRun of the scenario '$scenario' in the namespace $namespace" >&2; exit 1; }
-client="${run}-${replica}"
+client="${run}-${execution}"
 
 pod=$(kubectl -n "$namespace" get pods -l "kubevirt.io=virt-launcher,vm.kubevirt.io/name=${client}" \
     -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.phase}{"\n"}{end}' | sort -k2 | head -1)
@@ -33,7 +33,7 @@ pod_phase="${pod#* }"
 if [ -z "$pod_name" ] || [ "$pod_phase" != "Running" ]; then
     echo "The machine of ${client} (run ${run}) is not running: its pod is ${pod_phase:-missing}." >&2
     [ -n "$pod_name" ] && echo "Its logs: kubectl -n $namespace logs $pod_name -c guest-console-log" >&2
-    echo "Use spec.client.keepRunning: OnFailure (or Always) in the run to keep it up after the test." >&2
+    echo "Use spec.keepRunning: OnFailure (or Always) in the run to keep it up after the test." >&2
     exit 1
 fi
 

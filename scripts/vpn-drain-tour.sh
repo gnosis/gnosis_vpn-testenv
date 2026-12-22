@@ -78,7 +78,7 @@ rank_destinations() {
               available: ($qp.load.slots.available // null),
               connected_slots: ($qp.load.slots.connected // null),
               ping_rtt_ms: ($qp.status_rtt // null),
-              connectable: ($state == "routable")
+              connectable: ($state == "routable" or $state == "ready")
             }
         )
       | sort_by([(if .connectable then 0 else 1 end), (.ping_rtt_ms // 999999)])

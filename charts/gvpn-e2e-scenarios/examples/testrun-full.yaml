@@ -1,16 +1,18 @@
-# Every field of a GnosisVPNTestRun. The spec is immutable: create a new run to change it.
+# Every field of a GnosisVPNTestRun: one launch of a scenario. The spec is immutable: create a new run to change it.
+# Only scenarioName is required. The test cases and their environments are the scenario's
 apiVersion: hoprnet.org/v1alpha1
 kind: GnosisVPNTestRun
 metadata:
   generateName: e2e-full-example-
   namespace: gvpn-e2e
 spec:
-  scenarioName: full-example                  # see scenario-full.yaml
-  testSpec:
-    ref: feat/gvpn-e2e-operator-scenarios   # branch, tag or commit run in the VMs
-    args: ["--seed", "1"]               # after the args of the scenario. Default: none
-    timeoutSeconds: 900                 # instead of the scenario's. Default: the scenario's
-  client:
-    version: 1.5.1+commit.71a9af9       # snapshot | experimental | 1.3.0 | 1.5.1+commit.<sha>
-    replicas: 2                         # VMs, each with its own identity (1-50). Default: 1
-    keepRunning: Always                 # instead of the scenario's. Default: the scenario's
+  scenarioName: full-example                # see scenario-full.yaml
+  sut:                                      # replaces the software under test of the scenario. Default: the scenario's
+    name: full-example                      # another GnosisVPNSUT. Default: the scenario's
+    version: 1.5.1+commit.a7b7984           # snapshot | experimental | 1.3.0 | 1.5.1+commit.<sha>. Default: the SUT's
+    envVars:                                # added to those of the SUT; one with the same name replaces it. Default: none
+      RUST_BACKTRACE: "1"
+  testCases:                                # changes to test cases the scenario lists, without copying them
+    - name: basic-quick
+      ref: feat/gvpn-e2e-operator-scenarios # branch, tag or commit of the test, instead of the test case's
+  keepRunning: OnFailure                    # Never | OnFailure | Always. Default: Never

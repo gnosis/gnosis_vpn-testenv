@@ -1,24 +1,24 @@
-# One GnosisVPNTestScenario per file templates/scenario-<name>.yaml, named after the persona of personas/personas.toml.
-# Each file is the whole scenario; what they share is set here.
-# Run by the operator in the VM as `nix develop -c just run-e2e <persona> ...`: `command` is the executable and its first arguments, `args` (set by each scenario)
-# come after it, and the args of a GnosisVPNTestRun are added after these.
-
-# IdentityPool, in the namespace of the release, the identities are taken from. It sets the network of the clients
-identityPoolName: piz-palu-prod
+# What the chart creates, in the namespace of the release (see the README for how they relate):
+#   GnosisVPNTestEnvironment  templates/environment-*.yaml   the VM a test runs on
+#   GnosisVPNSUT              templates/sut-*.yaml           the client under test
+#   GnosisVPNTestCase         templates/testcase-*.yaml      a persona, run by `nix develop -c just run-e2e <persona> ...`
+#   GnosisVPNTestScenario     templates/scenario-*.yaml      test cases, each in an environment and `count` times
 
 # Seconds a finished GnosisVPNTestRun is kept before the operator deletes it
 ttlSecondsAfterFinished: 3600
 
-# What of the Gnosis VPN client every scenario sets
-#   envVars:
-#     RUST_LOG: debug
-#     OTEL_EXPORTER_OTLP_ENDPOINT: http://opentelemetry-kube-stack-hoprnet-collector.opentelemetry.svc.cluster.local:4318
-client: {}
+# The software under test. A GnosisVPNTestRun can replace its version and envVars
+sut:
+  # IdentityPool, in the namespace of the release, the identities are taken from. It sets the network of the clients
+  identityPoolName: piz-palu-prod
+  version: snapshot
+  envVars: {}          # e.g. RUST_LOG: debug
 
-testSpec:
-  # The revision (ref) is set by each run
+# Where the test cases are. The first element of `command` is an executable of the repository (a path with a `/`) or a command of the guest
+testCase:
   repository: https://github.com/gnosis/gnosis_vpn-testenv.git
-  # The first element is an executable of the repository (a path with a `/`) or a command of the guest, such as `nix`
+  ref: feat/gvpn-e2e-operator-scenarios      # set it to main once this branch is merged
   command: [nix, develop, -c, just, run-e2e]
-  # Seconds the command may take: it has to cover the duration, the linger and the warmup (15 s unless `warmup.seconds` is set)
-  timeoutSeconds: 3600
+
+# OTLP/HTTP collector of the environment that forwards the metrics of its clients
+telemetryEndpoint: http://opentelemetry-kube-stack-hoprnet-collector.opentelemetry.svc.cluster.local:4318

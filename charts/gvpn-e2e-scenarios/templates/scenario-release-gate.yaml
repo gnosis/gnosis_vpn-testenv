@@ -1,0 +1,24 @@
+# The release gate: the quick profile on 2 clients, the basic tour on 1, browsing on 2 and downloading on 1, 6 VMs at the same time with an identity each
+# (the run lasts as long as the longest, the downloader)
+apiVersion: hoprnet.org/v1alpha1
+kind: GnosisVPNTestScenario
+metadata:
+  name: release-gate
+  labels:
+    {{- include "gvpn-e2e-scenarios.labels" . | nindent 4 }}
+spec:
+  sut: piz-palu
+  ttlSecondsAfterFinished: {{ .Values.ttlSecondsAfterFinished }}
+  testCases:
+    - testCase: basic-quick
+      environment: vm-default
+      count: 2
+    - testCase: basic
+      environment: vm-default
+      count: 1
+    - testCase: browser
+      environment: vm-default
+      count: 2
+    - testCase: downloader
+      environment: vm-default
+      count: 1

@@ -50,6 +50,10 @@ def test_exits_rank_as_the_apps_auto():
         dest("ungraded", pct=None),
     ]}
     assert [e["id"] for e in client.ranked_exits(st)] == ["alpha", "zeta", "probing"]
+    scored = lambda id, score, state="routable": {"destination": {"id": id},  # noqa: E731
+                                                  "route_health": {"state": {"type": state}, "quality": {"score": score}}}
+    st = {"destinations": [scored("berlin", 72), scored("paris", 88), scored("oslo", 90, "check_failed"), dest("old", pct=None)]}
+    assert [e["id"] for e in client.ranked_exits(st)] == ["paris", "berlin"]  # protocol 11: highest score first
 
 
 def test_route_state_names_unrecoverable_reasons():
@@ -164,7 +168,7 @@ def fake_client(tmp_path, monkeypatch):
 
 def test_a_sequence_persona_falls_back_when_auto_pick_does_not_connect(fake_client, tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_CTL_DEAD", "a")
-    cfg = {"sequence": ["tour"], "settle_s": 0, "connect_timeout_s": 0, "dest_ready_timeout_s": 0,
+    cfg = {"sequence": ["tour"], "settle_s": 0, "connect_timeout_s": 0, "dest_ready_timeout_s": 0, "quickprobe_top": 0,
            "fail": {"action_fail_rate": 0}}
     label = runtime.run("basic", cfg, duration=None, seed=1, exit_policy="auto", out=tmp_path / "out", network="t")
     events = [json.loads(line) for line in (tmp_path / "out" / "events.jsonl").read_text().splitlines()]
@@ -223,7 +227,18 @@ def test_connects_stop_at_the_run_end_and_a_cut_one_is_not_judged(fake_client, t
     events = runtime.Events(tmp_path / "events.jsonl")
     assert runtime.connect_auto(events, "auto", {}, end=100) is None
     assert calls == [("a", 100, 100)]
-    assert [json.loads(l)["outcome"] for l in (tmp_path / "events.jsonl").read_text().splitlines()] == ["cut"]
+    evs = [json.loads(l) for l in (tmp_path / "events.jsonl").read_text().splitlines()]
+    assert [e["outcome"] for e in evs if e["action"] == "connect"] == ["cut"]
+
+
+def test_auto_quick_probes_the_top_exits_and_skips_one_that_fails(fake_client, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_CTL_EXITS", "a,b,c,d")
+    monkeypatch.setenv("FAKE_CTL_QP_FAIL", "a")
+    events = runtime.Events(tmp_path / "events.jsonl")
+    assert runtime.connect_auto(events, "auto", {"connect_timeout_s": 0, "dest_ready_timeout_s": 0}) == "b"
+    evs = [json.loads(l) for l in (tmp_path / "events.jsonl").read_text().splitlines()]
+    assert [(e["exit"], e["outcome"]) for e in evs if e["action"] == "quickprobe"] == [("a", "fail"), ("b", "ok"), ("c", "ok")]
+    assert runtime.verdict(evs, {})[2]["actions"] == 1  # a quick probe is not judged
 
 
 def test_a_dead_browser_is_restarted_and_not_judged(fake_client, tmp_path, monkeypatch):
@@ -241,7 +256,7 @@ def test_a_dead_browser_is_restarted_and_not_judged(fake_client, tmp_path, monke
     monkeypatch.setattr(runtime, "start_obscura", lambda out, port: started.pop(0))
     monkeypatch.setitem(actions.ACTIONS, "browse", lambda ctx: ("ok", {}))
     cfg = {"actions": {"browse": 1}, "think": ["0s", "0s"], "session": ["1h", "1h"], "settle_s": 0,
-           "connect_timeout_s": 0, "dest_ready_timeout_s": 0}
+           "connect_timeout_s": 0, "dest_ready_timeout_s": 0, "quickprobe_top": 0}
     label = runtime.run("browser", cfg, duration=0.3, seed=1, exit_policy="auto", out=tmp_path / "o", network="t")
     events = report.read_events(tmp_path / "o" / "events.jsonl")
     assert [e["action"] for e in events].count("browser_restart") == 1 and not started
@@ -352,6 +367,45 @@ def test_a_fleet_runs_the_newest_stable_client_unless_the_spec_names_one(monkeyp
     assert gvpn_e2e.client_version({"client_version": "1.3.1"}) == "1.3.1"
 
 
+def test_client_bin_puts_the_merge_build_of_the_newest_built_commit_on_a_testenv_prerelease(tmp_path, monkeypatch):
+    import subprocess
+
+    from personas import gvpn_e2e
+
+    head, built, calls = "a" * 40, "b" * 40, []
+
+    def gh(*args):
+        calls.append(args)
+        if args[:2] == ("run", "list"):
+            return json.dumps([{"headSha": "pr-b", "databaseId": 7}])
+        if args[0] == "api" and "commits?sha=main" in args[1]:
+            return json.dumps([{"sha": head}, {"sha": built}])
+        if args[0] == "api":  # HEAD's PR is still building
+            sha = args[1].split("/")[-2]
+            return json.dumps([{"merge_commit_sha": sha, "head": {"sha": "pr-a" if sha == head else "pr-b"}}])
+        if args[:2] == ("release", "view"):
+            raise subprocess.CalledProcessError(1, "gh")
+        if args[:2] == ("run", "download"):
+            for b in ("ctl", "root", "worker"):
+                (Path(args[args.index("-D") + 1]) / f"gnosis_vpn-{b}-x86_64-linux").write_text(b)
+        return ""
+
+    monkeypatch.setattr(gvpn_e2e, "gh", gh)
+    commit, url, digest = gvpn_e2e.client_bin("main", dry_run=False)
+    assert commit == built and url.endswith(f"/client-bin-{built[:12]}/gnosis_vpn-client-x86_64-linux.tar.gz")
+    create = next(c for c in calls if c[:2] == ("release", "create"))
+    assert len(digest) == 64 and create[create.index("--notes") + 1].startswith(digest) and "--prerelease" in create
+    assert gvpn_e2e.client_bin("main", dry_run=True)[2] == ""  # a dry run publishes nothing
+    bad = tmp_path / "bad.toml"
+    bad.write_text('network = "t"\nclient_bin = "main,X=y"\n[[group]]\npersona = "downloader"\n')
+    with pytest.raises(ValueError, match="client_bin"):
+        gvpn_e2e.load_spec(bad, runtime.load_personas(HERE.parent / "personas.toml"))
+    spec = {"network": "piz-palu-prod", "client_bin_url": url, "client_bin_sha256": digest}
+    cmd = gvpn_e2e.command(spec, {"persona": "downloader"}, "x", Path("r"))
+    env = dict(kv.split("=", 1) for kv in cmd[cmd.index("--client-env") + 1].split(","))
+    assert env["PERSONA_CLIENT_BIN_URL"] == url and env["PERSONA_CLIENT_BIN_SHA256"] == digest
+
+
 def test_a_fleet_without_cluster_access_stops_before_any_launch(tmp_path, monkeypatch):
     import subprocess
 
@@ -363,6 +417,24 @@ def test_a_fleet_without_cluster_access_stops_before_any_launch(tmp_path, monkey
     personas = runtime.load_personas(HERE.parent / "personas.toml")
     spec = HERE.parent / "fleets" / "gvpn-e2e-one-each.toml"
     assert gvpn_e2e.run(spec, personas, gvpn_e2e_run="x", results=tmp_path / "r", dry_run=False) == 2
+
+
+def test_a_fleet_with_an_unpushed_testenv_ref_stops_before_any_launch(tmp_path, monkeypatch):
+    import subprocess
+
+    from personas import gvpn_e2e
+
+    def run(cmd, **k):
+        ok = cmd[0] == "kubectl" or cmd[-1] == "main"
+        return subprocess.CompletedProcess(cmd, 0 if ok else 2, stdout="yes" if cmd[0] == "kubectl" else "")
+
+    monkeypatch.setattr(gvpn_e2e.subprocess, "run", run)
+    monkeypatch.setattr(gvpn_e2e.subprocess, "Popen", lambda *a, **k: pytest.fail("launched an unpushed ref"))
+    personas = runtime.load_personas(HERE.parent / "personas.toml")
+    spec = tmp_path / "s.toml"
+    spec.write_text('network = "piz-palu-prod"\ntestenv_ref = "em/not-pushed"\n[[group]]\npersona = "browser"\n')
+    assert gvpn_e2e.run(spec, personas, gvpn_e2e_run="x", results=tmp_path / "r", dry_run=False) == 2
+    assert gvpn_e2e.ref_pushed("main")
 
 
 def test_a_fleet_keeps_the_client_up_after_the_persona_so_the_exits_settle():
@@ -417,3 +489,73 @@ def test_a_fleet_spreads_each_group_over_locations_and_refuses_a_spread_it_canno
         load('lifetime = "2d"\n[[group]]\npersona = "browser"\n')
     with pytest.raises(ValueError, match="0 to 50"):
         load('geo_dispersion = "2"\n[[group]]\npersona = "browser"\ncount = 4\n')
+
+
+MASTER = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=6000000\nhi/p.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2000000\nmid/p.m3u8\n"
+MEDIA = "#EXTM3U\n" + "".join(f"#EXTINF:0.1,\ns{i}.ts\n" for i in range(3))
+
+
+def test_a_stream_plays_the_best_fitting_variant_and_counts_a_late_segment_as_an_underrun(tmp_path, monkeypatch):
+    got, slow = [], {"https://x/mid/s1.ts"}
+
+    def fetch(url, timeout=30):
+        got.append(url)
+        if url in slow:
+            slow.discard(url)
+            time.sleep(0.4)  # the buffer holds 0.1 s of media: playback runs dry
+        return {"https://x/m.m3u8": MASTER.encode(), "https://x/mid/p.m3u8": MEDIA.encode()}.get(url, b"x" * 1000)
+
+    monkeypatch.setattr(actions, "fetch", fetch)
+    monkeypatch.setattr(actions, "HLS", "https://x/m.m3u8")
+    ctx = runtime.Ctx({"stream_s": 0.4, "stream_buffer_s": 0.1, "stream_kbps": 2500}, random.Random(1), tmp_path, "")
+    outcome, m = actions.stream(ctx)
+    assert got[1] == "https://x/mid/p.m3u8" and "https://x/hi/p.m3u8" not in got
+    assert outcome == "underrun" and m["underruns"] == 1 and m["rebuffer_s"] >= 0.2
+    assert actions.stream(ctx)[0] == "ok"
+
+
+def test_websocket_frames_are_masked_out_and_read_back_in():
+    import io
+    frame = actions.ws_frame(1, b"hello")
+    mask, body = frame[2:6], frame[6:]
+    assert frame[:2] == bytes([0x81, 0x80 | 5]) and bytes(b ^ mask[i % 4] for i, b in enumerate(body)) == b"hello"
+    server = io.BytesIO(bytes([0x81, 126]) + (300).to_bytes(2, "big") + b"y" * 300 + bytes([0x88, 0]))
+    assert actions.ws_read(server) == (1, b"y" * 300) and actions.ws_read(server) == (8, b"")
+    with pytest.raises(ConnectionError):
+        actions.ws_read(server)
+
+
+def test_an_idle_tunnel_is_dead_after_heartbeat_fail_misses_in_a_row(tmp_path, monkeypatch):
+    beats = iter([40, None, None, 50, None, None, None])
+    monkeypatch.setattr(actions, "heartbeat", lambda timeout=5: next(beats))
+    ctx = runtime.Ctx({"idle_s": 60, "heartbeat_s": 0, "heartbeat_fail": 3}, random.Random(1), tmp_path, "")
+    assert actions.idle(ctx) == ("dead", {"heartbeats": 7, "missed": 5})
+
+
+def test_a_human_thinks_longer_at_night():
+    cfg = {"think": ["1s", "2s"], "night": [22, 7], "night_think": ["10m", "40m"]}
+    assert [runtime.think(cfg, h) for h in (21, 22, 3, 7)] == [cfg["think"], cfg["night_think"], cfg["night_think"],
+                                                               cfg["think"]]
+    assert runtime.think({"think": ["1s", "2s"]}, 3) == ["1s", "2s"]
+
+
+def test_chaos_switches_exit_mid_download_and_restarts_the_worker(fake_client, tmp_path, monkeypatch):
+    monkeypatch.setattr(actions, "heartbeat", lambda timeout=5: 30)
+    monkeypatch.setattr(actions, "curl_download", lambda url, max_s: ("truncated", {"mbps": 1.0}))
+    client.connect("a", 1, 1)
+    ctx = runtime.Ctx({"switch_after_s": [0, 0]}, random.Random(1), tmp_path, "")
+    ctx.exit, ctx.detector = "a", runtime.Detector(None, 60)
+    ctx.detector.arm("a")
+    outcome, m = actions.switch_exit(ctx)
+    assert outcome == "ok" and m["to"] == "b" and ctx.exit == "b" and m["download"] == "truncated"
+    assert client.connected_to(client.status()) == "b" and ctx.detector.expected == "b"
+    outcome, m = actions.worker_restart(ctx)
+    assert outcome == "ok" and client.connected_to(client.status()) == "b" and m["recover_s"] is not None
+
+
+def test_an_infra_action_is_not_judged(fake_client, tmp_path, monkeypatch):
+    monkeypatch.setitem(actions.ACTIONS, "netem", lambda ctx: ("infra", {"error": "no tc"}))
+    cfg = {"sequence": ["netem"], "settle_s": 0, "connect_timeout_s": 0, "dest_ready_timeout_s": 0}
+    label = runtime.run("chaos", cfg, duration=None, seed=1, exit_policy="auto", out=tmp_path / "o", network="t")
+    events = report.read_events(tmp_path / "o" / "events.jsonl")
+    assert [e["outcome"] for e in events if e["action"] == "netem"] == ["infra"] and label == "INCONCLUSIVE"

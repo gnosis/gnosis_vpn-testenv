@@ -1,0 +1,14 @@
+# The client of the network of the pool, with the version and the variables of the values. A run replaces them with spec.sut
+apiVersion: hoprnet.org/v1alpha1
+kind: GnosisVPNSUT
+metadata:
+  name: piz-palu
+  labels:
+    {{- include "gvpn-e2e-scenarios.labels" . | nindent 4 }}
+spec:
+  identityPoolName: {{ .Values.sut.identityPoolName }}
+  version: {{ .Values.sut.version | quote }}
+  {{- with .Values.sut.envVars }}
+  envVars:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}

@@ -1,0 +1,13 @@
+# Every field of a GnosisVPNTestCase: one persona and how it is run. The exit code of the command is the result: 0 PASS, 3 INCONCLUSIVE, any other FAIL.
+# Only repository, ref and command are required
+apiVersion: hoprnet.org/v1alpha1
+kind: GnosisVPNTestCase
+metadata:
+  name: full-example
+  namespace: gvpn-e2e
+spec:
+  repository: https://github.com/gnosis/gnosis_vpn-testenv.git
+  ref: feat/gvpn-e2e-operator-scenarios   # branch, tag or commit run in the VMs
+  command: [nix, develop, -c, just, run-e2e]   # an executable of the repo (has a "/") or a command of the guest
+  args: [basic-quick, --linger, "120"]  # the persona and its options. Default: none
+  timeoutSeconds: 1800                  # per client. Default: 3600
