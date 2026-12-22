@@ -4,7 +4,8 @@ One persona drives one Gnosis VPN client on this machine (a guest of the fleet,
 or a host running the client) and judges it from what it did. Design and the
 fleet spec: [docs/personas-design.md](../docs/personas-design.md). The release
 gate (`just release-gate`) is a fleet of them:
-[docs/release-gate.md](../docs/release-gate.md).
+[docs/release-gate.md](../docs/release-gate.md). Personas, fleets and verdicts
+in testing terms: [docs/test-model.md](../docs/test-model.md).
 
 ```sh
 nix develop -c just persona basic                       # the release-gate tour once, the app's Auto exit
