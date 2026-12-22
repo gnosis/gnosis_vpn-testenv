@@ -28,8 +28,8 @@ session = ["20m", "60m"]
 fail = { action_fail_rate = 0.2, session_drops = 0, rx_stalls = 0 }
 
 [downloader]
-# plain HTTPS pulls; BitTorrent is the `torrent` persona, since a swarm can starve for reasons that are not the VPN
-actions = { ubuntu_image = 2, http_1g = 2, http_parallel = 1 }
+# one long HTTPS pull of the Ubuntu ISO, judged on progress; BitTorrent is the `torrent` persona
+actions = { ubuntu_image = 1 }
 think = ["10s", "2m"]
 session = ["30m", "90m"]
 stall = "120s"

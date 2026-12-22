@@ -19,27 +19,29 @@ the end it prints `fleet-report.md`. All results go to
 Spec:
 [`personas/fleets/gvpn-e2e-release-gate.toml`](../personas/fleets/gvpn-e2e-release-gate.toml).
 
-| clients | persona      | where                                                                           | what it does                                                                                             |
-| ------- | ------------ | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| 1       | `downloader` | Proxmox, launched first                                                         | 90 min of big pulls: the newest Ubuntu live-server ISO (3 GiB, sha256 checked), 1 GB, 4 × 100 MB at once |
-| 20      | `basic`      | 2 host locations (Proxmox Helsinki, GCE Frankfurt), one per location per launch | the release tour once: sites, crawl, speed test, ping, then 3 × 100 MB                                   |
+| clients | persona      | where                                                                           | what it does                                                                                  |
+| ------- | ------------ | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| 1       | `downloader` | Proxmox, launched first                                                         | one long pull of the newest Ubuntu live-server ISO (4 GB, sha256 checked), judged on progress |
+| 20      | `basic`      | 2 host locations (Proxmox Helsinki, GCE Frankfurt), one per location per launch | the release tour once: sites, crawl, speed test, ping, then 3 × 100 MB                        |
 
 - **Client:** the `snapshot` channel. The workflow installs it from
   `download.gnosisvpn.io`. The report header shows the version each client
   actually ran (`installed:`), since the channel can move during a run.
-- **Why the downloader:** a 3 GiB pull spends the client's PIX allocation, so
-  the client has to allocate again mid-transfer, while the `basic` users load
-  the network. It runs 90 min so at least one pull ends inside the run: a pull
-  cut by the run's end is not judged, and with nothing judged the downloader is
-  INCONCLUSIVE. The gate doesn't check the re-allocation itself yet; a drop or
-  stall during it fails the downloader.
+- **Why the downloader:** a 4 GB pull spends the client's PIX allocation, so the
+  client has to allocate again mid-transfer, while the `basic` users load the
+  network. At tunnel speeds (4 to 6 Mbps for one stream) the pull doesn't finish
+  in 90 min, and it doesn't have to: it is judged on progress, so still moving
+  bytes when the run ends is ok. No bytes for 120 s (stalled), an error, a
+  checksum mismatch, a session drop or an rx stall fails it. In a 90 min
+  single-downloader run the client paid 6 PIX deposits and refilled its deposit
+  pool from the Safe once. The gate doesn't check the re-allocation itself yet.
 - **Launches:** the downloader first, then every 30 s a launch of 2 `basic`
   clients, so the 20 come up in 10 launches over 5 min. A burst of 20 at once
   would hit the payment relayer and the placement together.
 - **Exits:** each client takes the app's Auto exit (quick probe of the top 3
   exits first).
 - **Duration:** 30 min for `basic`, 90 min for the downloader. It's a hard cap:
-  an action still running then is logged as `cut` and not judged.
+  a `basic` tour still running then is logged as `cut` and not judged.
 
 ## Verdict
 

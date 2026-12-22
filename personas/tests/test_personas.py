@@ -149,7 +149,8 @@ def test_the_ubuntu_image_streams_through_curl_and_is_checked_against_its_sha256
 
     curl = tmp_path / "curl"
     curl.write_text("#!/bin/sh\nprintf image-bytes\n"
-                    "printf '{\"http_code\":200,\"size_download\":11,\"speed_download\":1000,\"time_total\":0.1}' >&2\n")
+                    "printf '{\"http_code\":200,\"size_download\":11,\"speed_download\":1000,\"time_total\":%s}' "
+                    "\"${FAKE_SECS:-0.1}\" >&2\nexit \"${FAKE_RC:-0}\"\n")
     curl.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
     sums = {"line": ""}
@@ -168,6 +169,15 @@ def test_the_ubuntu_image_streams_through_curl_and_is_checked_against_its_sha256
     outcome, m = actions.ubuntu_image(runtime.Ctx({}, random.Random(1), tmp_path, ""))
     assert outcome == "ok" and m["image"] == "ubuntu-24.04.5-live-server-amd64.iso"  # the newest ISO by default
 
+    sums["line"] = hashlib.sha256(b"image-bytes").hexdigest() + " *u.img\n"
+    timed = runtime.Ctx({"ubuntu_image": "https://x/noble/u.img", "ubuntu_image_max_s": 100}, random.Random(1), tmp_path, "")
+    monkeypatch.setenv("FAKE_RC", "28")
+    monkeypatch.setenv("FAKE_SECS", "100")
+    outcome, m = actions.ubuntu_image(timed)
+    assert outcome == "ok" and not m["complete"]  # out of time while still moving: progress is what counts
+    monkeypatch.setenv("FAKE_SECS", "30")
+    assert actions.ubuntu_image(timed)[0] == "stalled"  # curl's --speed-time gave up long before --max-time
+
 
 def test_the_release_gate_launches_one_downloader_on_proxmox_then_basic_in_pairs():
     from personas import gvpn_e2e
@@ -176,7 +186,7 @@ def test_the_release_gate_launches_one_downloader_on_proxmox_then_basic_in_pairs
     spec = gvpn_e2e.load_spec(HERE.parent / "fleets" / "gvpn-e2e-release-gate.toml", personas)
     runs = [(g["persona"], g["count"], g["geo_dispersion"]) for _, g in gvpn_e2e.launches(spec)]
     assert runs == [("downloader", 1, 0)] + [("basic", 2, 2)] * 10  # the downloader first: its pull spans the whole gate
-    assert "torrent" not in personas["downloader"]["actions"] and personas["torrent"]["actions"] == {"torrent": 1}
+    assert personas["downloader"]["actions"] == {"ubuntu_image": 1} and personas["torrent"]["actions"] == {"torrent": 1}
 
 
 def test_aria2_summary_line():
