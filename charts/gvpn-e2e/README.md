@@ -56,4 +56,6 @@ For a serial console instead, use `virtctl console -n gvpn-e2e <run>-0`. The
 
 ## Who can run them
 
-The chart creates the Role `gvpn-e2e-runner`: create and delete `GnosisVPNTestRun`s, and read the other resources. `access.subjects` in `values.yaml` binds it to users or groups; empty binds nobody.
+The chart creates the Role `gvpn-e2e-runner`: create and delete
+`GnosisVPNTestRun`s, and read the other resources. `access.subjects` in
+`values.yaml` binds it to users or groups; empty binds nobody.
