@@ -53,3 +53,7 @@ just debug release-gate 2 "journalctl -u gnosisvpn -n 50"
 
 For a serial console instead, use `virtctl console -n gvpn-e2e <run>-0`. The
 `ubuntu` password is in the Secret `<run>-0-console`. Leave with `ctrl-]`.
+
+## Who can run them
+
+The chart creates the Role `gvpn-e2e-runner`: create and delete `GnosisVPNTestRun`s, and read the other resources. `access.subjects` in `values.yaml` binds it to users or groups; empty binds nobody.

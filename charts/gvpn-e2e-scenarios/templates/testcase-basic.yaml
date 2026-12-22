@@ -9,5 +9,5 @@ spec:
   ref: {{ .Values.testCase.ref }}
   command:
     {{- toYaml .Values.testCase.command | nindent 4 }}
-  args: [basic, --linger, "120"]
+  args: [basic, --linger, 120s]
   timeoutSeconds: 3600

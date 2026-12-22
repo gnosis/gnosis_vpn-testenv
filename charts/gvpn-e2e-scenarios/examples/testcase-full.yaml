@@ -9,5 +9,5 @@ spec:
   repository: https://github.com/gnosis/gnosis_vpn-testenv.git
   ref: feat/gvpn-e2e-operator-scenarios   # branch, tag or commit run in the VMs
   command: [nix, develop, -c, just, run-e2e]   # an executable of the repo (has a "/") or a command of the guest
-  args: [basic-quick, --linger, "120"]  # the persona and its options. Default: none
+  args: [basic-quick, --linger, 120s]  # the persona and its options. Default: none
   timeoutSeconds: 1800                  # per client. Default: 3600

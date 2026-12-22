@@ -22,3 +22,10 @@ testCase:
 
 # OTLP/HTTP collector of the environment that forwards the metrics of its clients
 telemetryEndpoint: http://opentelemetry-kube-stack-hoprnet-collector.opentelemetry.svc.cluster.local:4318
+
+# Who may run the tests (the Role gvpn-e2e-runner: create GnosisVPNTestRuns, read the rest). Empty binds nobody.
+# A Group works only if GKE has Google Groups for RBAC on, and then it is gke-security-groups@<domain>; otherwise list the users
+access:
+  subjects: []
+  # - {kind: User, name: someone@hoprnet.org}
+  # - {kind: Group, name: engineering@hoprnet.org}
