@@ -51,23 +51,19 @@ Each client gets PASS, FAIL or INCONCLUSIVE. The gate is PASS only if all 21 cli
 Persona details and failure modes for every action: [`personas/README.md`](../personas/README.md) and
 [`docs/personas-design.md`](personas-design.md).
 
-## Setup (once)
+## Before you run
 
-1. Your Google address is in `runners` in hoprnet/gitops `argocd/apps/gvpn-e2e-tests/values-prod.yaml`. Ask the
-   gvpn-e2e owner to add it.
-2. hoprnet/gitops is checked out next to this repo (`../gitops`). The gate calls `../gitops/scripts/gvpn-e2e-run`.
-3. The VPN (Headscale) is up. On Linux: `tailscale up --accept-routes`.
-4. Credentials, in the gitops dev shell:
+- VPN up, and you're listed in `runners` in gitops `argocd/apps/gvpn-e2e-tests/values-prod.yaml`.
+- hoprnet/gitops checked out next to this repo (`../gitops`); the gate calls `../gitops/scripts/gvpn-e2e-run`.
+- In the gitops dev shell (`cd ../gitops && nix develop`), with `gcloud` logged in and the gke-prod credentials
+  fetched (`--internal-ip`), as in gitops `docs/dynamic-vms/gvpn-e2e-guide.md`.
 
-```sh
-cd ../gitops && nix develop
-gcloud auth login
-gcloud container clusters get-credentials gke-prod --region europe-west3 --project hopr-prod --internal-ip
-```
+Then, from this repo in that shell, inside `tmux` (it takes about 100 min): `just release-gate`. Before launching
+anything it checks the gitops script, kubectl access and the gcloud account; if one fails it exits 2 and says which.
 
-Then run the gate from this repo, still in that shell: `cd ../gnosis_vpn-testenv && just release-gate`.
-
-Before starting anything, the gate checks the script, kubectl access and gcloud, and it says which one is missing.
+To abort, stop each of the gate's workflows with `Stop`, never `Terminate`, so the VMs are cleaned up:
+`kubectl -n gvpn-e2e-tests patch workflow <name> --type merge -p '{"spec":{"shutdown":"Stop"}}'`. If the logs didn't
+come back, rebuild the report from the fetched ones with `python3 -m personas collect <results dir> <spec>`.
 
 ## Time and cost
 

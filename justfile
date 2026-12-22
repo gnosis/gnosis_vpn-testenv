@@ -446,7 +446,8 @@ persona *args:
     python3 -m personas run {{ args }}
 
 # the release gate on gvpn-e2e (docs/release-gate.md): 1 downloader, then 20 basic users on 2 sites, against the snapshot
-# client; exit 0 PASS, 1 FAIL, 3 INCONCLUSIVE. e.g. just release-gate --dry-run, just release-gate --client-version 1.6.0
+# client; exit 0 PASS, 1 FAIL, 2 cannot start, 3 INCONCLUSIVE. Run it in the gitops dev shell, VPN up, gcloud authed.
+# e.g. just release-gate --dry-run, just release-gate --client-version 1.6.0
 release-gate *args:
     #!/usr/bin/env bash
     set -u

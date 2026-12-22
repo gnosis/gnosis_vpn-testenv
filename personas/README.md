@@ -70,7 +70,7 @@ machine's whole traffic goes through the tunnel while a persona runs.
 
 A fleet spec (`personas/fleets/*.toml`) runs on the hoprnet/gitops gvpn-e2e
 workflow: one fresh Proxmox VM per client, the client installed by the workflow,
-an identity from its pool (36 on piz-palu-prod), the persona cloned from
+an identity from its pool (50 on piz-palu-prod), the persona cloned from
 `testenv_ref`. Gitops background: `docs/dynamic-vms/gvpn-e2e-guide.md`.
 
 ### Setup (once)
@@ -79,7 +79,7 @@ an identity from its pool (36 on piz-palu-prod), the persona cloned from
    `argocd/apps/gvpn-e2e-tests/values-prod.yaml`.
 2. hoprnet/gitops is checked out next to this repo (`../gitops`): the fleet
    calls `../gitops/scripts/gvpn-e2e-run` (`--gvpn-e2e-run` to point elsewhere).
-3. The VPN (Headscale) is up; on Linux, `tailscale up --accept-routes`.
+3. The VPN is up.
 4. In the gitops dev shell (`kubectl`, `jq`, `gcloud` with
    `gke-gcloud-auth-plugin`):
 
