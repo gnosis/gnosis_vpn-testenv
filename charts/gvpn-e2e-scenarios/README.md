@@ -1,20 +1,24 @@
 # gvpn-e2e-scenarios
 
-Helm chart with the resources the [hoprd-operator](https://github.com/hoprnet/hoprd-operator) runs as e2e tests. What a test case, scenario and execution are is defined in [`docs/test-model.md`](../../docs/test-model.md); this file only says how to define and run them.
+Helm chart with the resources the
+[hoprd-operator](https://github.com/hoprnet/hoprd-operator) runs as e2e tests.
+What a test case, scenario and execution are is defined in
+[`docs/test-model.md`](../../docs/test-model.md); this file only says how to
+define and run them.
 
 ## Define
 
 One file per resource in [`templates/`](templates), named `<kind>-<name>.yaml`:
 
-| kind | file | you change it to |
-|---|---|---|
-| `GnosisVPNTestEnvironment` | `environment-<name>.yaml` | change the VM: size, placement, telemetry |
-| `GnosisVPNSUT` | `sut-<name>.yaml` | change the client under test: version, config |
-| `GnosisVPNTestCase` | `testcase-<persona>.yaml` | add a test: copy one, change `name` and `args` |
-| `GnosisVPNTestScenario` | `scenario-<name>.yaml` | choose which test cases run, `count` times each, in which environment |
+| kind                       | file                      | you change it to                                                      |
+| -------------------------- | ------------------------- | --------------------------------------------------------------------- |
+| `GnosisVPNTestEnvironment` | `environment-<name>.yaml` | change the VM: size, placement, telemetry                             |
+| `GnosisVPNSUT`             | `sut-<name>.yaml`         | change the client under test: version, config                         |
+| `GnosisVPNTestCase`        | `testcase-<persona>.yaml` | add a test: copy one, change `name` and `args`                        |
+| `GnosisVPNTestScenario`    | `scenario-<name>.yaml`    | choose which test cases run, `count` times each, in which environment |
 
-
-Shared defaults are in [`values.yaml`](values.yaml). Every field of every kind, with its default, is in [`examples/*-full.yaml`](examples).
+Shared defaults are in [`values.yaml`](values.yaml). Every field of every kind,
+with its default, is in [`examples/*-full.yaml`](examples).
 
 A scenario runs nothing by itself. To run one, create a `GnosisVPNTestRun`.
 
@@ -26,19 +30,26 @@ kubectl get gvpntestrun -w                                       # phase and ver
 kubectl get gvpntestrun <run> -o jsonpath='{.status.executions}' | jq
 ```
 
-A run sets only what changes from its scenario: usually the client version, or, while you develop a test, the test case `ref` (`spec.testCases: [{name, ref}]`), so nothing is copied.
+A run sets only what changes from its scenario: usually the client version, or,
+while you develop a test, the test case `ref` (`spec.testCases: [{name, ref}]`),
+so nothing is copied.
 
-An execution passes on exit code `0`, is INCONCLUSIVE on `3` and fails on anything else. The run succeeds only if every execution passed. Logs are in Graylog.
+An execution passes on exit code `0`, is INCONCLUSIVE on `3` and fails on
+anything else. The run succeeds only if every execution passed. Logs are in
+Graylog.
 
 ## Debug
 
-Machines power off when their test ends, but the pod stays `Completed`: `kubectl logs <pod> -c guest-console-log` shows the whole run.
+Machines power off when their test ends, but the pod stays `Completed`:
+`kubectl logs <pod> -c guest-console-log` shows the whole run.
 
-To keep a machine up, set `keepRunning` in the run (`OnFailure`, `Always`; default `Never`), then:
+To keep a machine up, set `keepRunning` in the run (`OnFailure`, `Always`;
+default `Never`), then:
 
 ```sh
 just debug release-gate                 # shell in execution 0 of the scenario's first run
 just debug release-gate 2 "journalctl -u gnosisvpn -n 50"
 ```
 
-For a serial console instead, use `virtctl console -n gvpn-e2e <run>-0`. The `ubuntu` password is in the Secret `<run>-0-console`. Leave with `ctrl-]`.
+For a serial console instead, use `virtctl console -n gvpn-e2e <run>-0`. The
+`ubuntu` password is in the Secret `<run>-0-console`. Leave with `ctrl-]`.

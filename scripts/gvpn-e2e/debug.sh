@@ -17,13 +17,22 @@ set -euo pipefail
 namespace="${GVPN_E2E_NAMESPACE:-gvpn-e2e}"
 scenario="${1:-}"
 execution="${2:-0}"
-[ -n "$scenario" ] || { echo "usage: $0 <scenario> [execution] [command...]" >&2; exit 2; }
-[[ "$execution" =~ ^[0-9]+$ ]] || { echo "The execution must be a number (0 is the first), not '$execution'" >&2; exit 2; }
+[ -n "$scenario" ] || {
+    echo "usage: $0 <scenario> [execution] [command...]" >&2
+    exit 2
+}
+[[ "$execution" =~ ^[0-9]+$ ]] || {
+    echo "The execution must be a number (0 is the first), not '$execution'" >&2
+    exit 2
+}
 shift $(($# < 2 ? $# : 2))
 
 run=$(kubectl -n "$namespace" get gnosisvpntestruns -o json |
     jq -r --arg scenario "$scenario" '[.items[] | select(.spec.scenarioName == $scenario)] | sort_by(.metadata.creationTimestamp) | first | .metadata.name // empty')
-[ -n "$run" ] || { echo "No GnosisVPNTestRun of the scenario '$scenario' in the namespace $namespace" >&2; exit 1; }
+[ -n "$run" ] || {
+    echo "No GnosisVPNTestRun of the scenario '$scenario' in the namespace $namespace" >&2
+    exit 1
+}
 client="${run}-${execution}"
 
 pod=$(kubectl -n "$namespace" get pods -l "kubevirt.io=virt-launcher,vm.kubevirt.io/name=${client}" \
@@ -63,8 +72,8 @@ fi
 echo "Guest of ${client} (run ${run}, pod ${pod_name}). Each line is run as root in the guest; exit or ctrl-d to leave."
 while IFS= read -r -e -p "${client}# " line; do
     case "$line" in
-        exit | quit) break ;;
-        "") continue ;;
+    exit | quit) break ;;
+    "") continue ;;
     esac
     guest_run "$line" || echo "(exit code $?)"
 done

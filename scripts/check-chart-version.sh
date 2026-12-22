@@ -9,8 +9,11 @@ base_ref="${2:?base ref}"
 version_of() { sed -n 's/^version: *//p' | head -n1 | tr -d "\"'"; }
 
 name=$(basename "$chart_dir")
-version=$(version_of < "$chart_dir/Chart.yaml")
-[ -n "$version" ] || { echo "::error::no version in $chart_dir/Chart.yaml"; exit 1; }
+version=$(version_of <"$chart_dir/Chart.yaml")
+[ -n "$version" ] || {
+    echo "::error::no version in $chart_dir/Chart.yaml"
+    exit 1
+}
 
 if git diff --quiet "$base_ref" -- "$chart_dir"; then
     echo "$name unchanged since $base_ref"

@@ -71,11 +71,11 @@ picks up `<identity>.safe` automatically and warns loudly if it is missing.
 `E2E_CONFIG` defines plus, with a `version = 7` config, the exits the client
 discovers on-chain (the run waits up to `DEST_READY_TIMEOUT` for the first
 discovery). By default (`--exits best`) the run tests one of them: the exit the
-app's Auto picks (the first of the daemon's order that is ready to connect, has a
-quality score and a free slot when measured). Concurrent clients converging on that exit is the
-load the run measures. `exit-ranking.json` in the run directory lists what it
-chose from. `--exits all` tours every destination; `--destination <id>`
-(repeatable) names them.
+app's Auto picks (the first of the daemon's order that is ready to connect, has
+a quality score and a free slot when measured). Concurrent clients converging on
+that exit is the load the run measures. `exit-ranking.json` in the run directory
+lists what it chose from. `--exits all` tours every destination;
+`--destination <id>` (repeatable) names them.
 
 `sudo` is required — `gnosis_vpn-root` creates the WireGuard interface and edits
 the routing table, exactly as `just system-tests` does. The suite keeps the sudo
