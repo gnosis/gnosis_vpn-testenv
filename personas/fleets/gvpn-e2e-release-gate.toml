@@ -8,7 +8,7 @@ testenv_ref    = "main"
 client_version = "snapshot"
 stagger        = "30s"
 
-# the pull takes 30-45 min at 4-6 Mbps; still running at the end, it is judged on progress
+# the pull took 17 min at 10.9 Mbps alone, 30-45 min at 4-6 Mbps; still running at the end, it is judged on progress
 [[group]]
 persona        = "downloader"
 count          = 1

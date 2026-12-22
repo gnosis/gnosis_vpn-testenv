@@ -29,12 +29,13 @@ Spec:
   actually ran (`installed:`), since the channel can move during a run.
 - **Why the downloader:** 1.37 GB through the tunnel spends the client's PIX
   allocation, so it pays new deposits mid-transfer (one per ~0.5 GB), while the
-  `basic` users load the network. At one stream's 4 to 6 Mbps the pull takes 30
-  to 45 min. A pull still running at the run's end is judged on progress: still
-  moving bytes is ok. No bytes for 120 s (stalled), an error, a checksum
-  mismatch, a session drop or an rx stall fails it. A refill of the deposit pool
-  from the Safe needs ~2.6 GB, more than the gate moves. The gate doesn't check
-  the re-allocation itself yet.
+  `basic` users load the network. Alone on gvpn-e2e it took 17 min at 10.9 Mbps
+  with 3 deposits; at the 4 to 6 Mbps seen on other runs it takes 30 to 45 min.
+  A pull still running at the run's end is judged on progress: still moving
+  bytes is ok. No bytes for 120 s (stalled), an error, a checksum mismatch, a
+  session drop or an rx stall fails it. A refill of the deposit pool from the
+  Safe needs ~2.6 GB, more than the gate moves. The gate doesn't check the
+  re-allocation itself yet.
 - **Launches:** the downloader first, then every 30 s a launch of 2 `basic`
   clients, so the 20 come up in 10 launches over 5 min. A burst of 20 at once
   would hit the payment relayer and the placement together.
@@ -68,6 +69,9 @@ Persona details and failure modes for every action:
 
 ## Before you run
 
+- The shared Safe funded: a client whose deposit pool is empty refills it with
+  35.35 wxHOPR, up to ~740 for all 21. If the Safe can't cover it, connects time
+  out and the gate reads FAIL, not INCONCLUSIVE.
 - VPN up, and you're listed in `runners` in gitops
   `argocd/apps/gvpn-e2e-tests/values-prod.yaml`.
 - hoprnet/gitops checked out next to this repo (`../gitops`); the gate calls
@@ -76,7 +80,7 @@ Persona details and failure modes for every action:
   in and the gke-prod credentials fetched (`--internal-ip`), as in gitops
   `docs/dynamic-vms/gvpn-e2e-guide.md`.
 
-Then, from this repo in that shell, inside `tmux` (it takes about an hour):
+Then, from this repo in that shell, inside `tmux` (it takes about 45 min):
 `just release-gate`. Before launching anything it checks the gitops script,
 kubectl access and the gcloud account; if one fails it exits 2 and says which.
 
@@ -88,9 +92,10 @@ If the logs didn't come back, rebuild the report from the fetched ones with
 
 ## Time and cost
 
-- **Launch to verdict:** about 55 min, set by the downloader: VM boot 4 to 7
-  min, up to 45 min of pulls, then 3 to 5 min to collect the logs. An estimate,
-  to be replaced by the first measured gate run.
+- **Launch to verdict:** about 45 min, set by the last `basic` launch: 5 min of
+  launches, VM boot 3 to 7 min, the 30 min tour cap, then 2 min of linger and
+  the logs. The downloader alone took 25 min. An estimate, to be replaced by the
+  first measured gate run.
 - **Identities:** 21 of the 50 in the pool. Another fleet started during the
   gate can make claims fail, so don't run two at once.
 - **Cost:** about half the `basic` clients run on paid GCE VMs for about 45 min.
