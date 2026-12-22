@@ -6,9 +6,7 @@ import argparse
 import os
 import random
 import signal
-import socket
 import sys
-import zlib
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -27,10 +25,10 @@ def main():
     r = sub.add_parser("run", help="run one persona against the client on this machine")
     r.add_argument("persona")
     r.add_argument("--duration", help="e.g. 45m; default: one sequence, or forever for a weighted persona")
-    r.add_argument("--seed", type=int, help="default: random, logged so a run replays. Under a GnosisVPNTestRun each client gets its own (see below)")
+    r.add_argument("--seed", type=int, help="default: random, logged so a run replays")
     r.add_argument("--exit-policy", default="auto", help="auto (the app's pick), spread:<i> (rank i, round-robin) or an exit id")
     r.add_argument("--out", type=Path)
-    r.add_argument("--network", default=os.environ.get("GVPN_NETWORK") or os.environ.get("GNOSISVPN_NETWORK", ""))
+    r.add_argument("--network", default=os.environ.get("GVPN_NETWORK", ""))
     r.add_argument("--linger", default=os.environ.get("PERSONA_LINGER_S", "0") + "s", help="stay connected this long after the last action, e.g. 120s")
     r.add_argument("--personas", type=Path, default=HERE / "personas.toml")
     g = sub.add_parser("gvpn-e2e", help="run a fleet spec on the gitops gvpn-e2e workflow (Proxmox), one gvpn-e2e-run per group")
@@ -58,8 +56,6 @@ def main():
     if a.persona not in personas:
         ap.error(f"unknown persona {a.persona}; known: {', '.join(personas)}")
     seed = a.seed if a.seed is not None else random.randrange(2**31)
-    if "GVPN_CLIENT_INDEX" in os.environ:  # every client of a GnosisVPNTestRun gets the same arguments: its index and host make each seed its own
-        seed = (seed + int(os.environ["GVPN_CLIENT_INDEX"]) * 7919 + zlib.crc32(socket.gethostname().encode())) % 2**31
     out = a.out or Path("persona-runs") / f"{a.persona}-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}"
     # SIGTERM (systemd, vm-run.sh timeouts) unwinds like Ctrl-C, so the session is torn down and the verdict written
     signal.signal(signal.SIGTERM, interrupt)
@@ -70,7 +66,6 @@ def main():
                             linger=runtime.seconds(a.linger))
     except KeyboardInterrupt:
         label = "INCONCLUSIVE"
-    print((out / "report.md").read_text() if (out / "report.md").exists() else "no report")
     return {"PASS": 0, "FAIL": 1, "INCONCLUSIVE": 3}[label]
 
 
