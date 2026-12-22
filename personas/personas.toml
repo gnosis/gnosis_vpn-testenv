@@ -28,10 +28,10 @@ session = ["20m", "60m"]
 fail = { action_fail_rate = 0.2, session_drops = 0, rx_stalls = 0 }
 
 [downloader]
-# one long HTTPS pull of the Ubuntu ISO, judged on progress; BitTorrent is the `torrent` persona
-actions = { ubuntu_image = 1 }
-think = ["10s", "2m"]
-session = ["30m", "90m"]
+# one 1.37 GB Ubuntu image over HTTPS, sha256 checked: 30-45 min at one stream's 4-6 Mbps, about 3 PIX deposits.
+# Never run, only pulled: any big file with a SHA256SUMS next to it would do. BitTorrent is the `torrent` persona.
+sequence = ["ubuntu_image"]
+ubuntu_image = "https://cdimage.ubuntu.com/ubuntu/releases/24.04/release/ubuntu-24.04.5-preinstalled-server-arm64+raspi.img.xz"
 stall = "120s"
 fail = { action_fail_rate = 0.2, session_drops = 0, rx_stalls = 0 }
 

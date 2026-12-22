@@ -14,12 +14,12 @@ nix develop -c just persona browser --exit-policy <exit id>
 ```
 
 Definitions live in `personas.toml`; actions in `actions.py`: `tour`, `browse`,
-`crawl`, `http_1g`, `http_parallel`, `ubuntu_image` (the newest Ubuntu
-live-server ISO over HTTPS, 4 GB, hashed while it streams and checked against
-`SHA256SUMS`; big so the PIX allocation runs out and is made again; judged on
-progress, so running out of time while bytes still move is ok), `torrent` (the
-same ISO over BitTorrent, checked the same way, deleted after). The `downloader`
-does only `ubuntu_image`; the `torrent` persona only `torrent`.
+`crawl`, `http_1g`, `http_parallel`, `ubuntu_image` (an Ubuntu image over HTTPS,
+by default the newest 4 GB live-server ISO, hashed while it streams and checked
+against `SHA256SUMS`; judged on progress, so running out of time while bytes
+still move is ok), `torrent` (the live-server ISO over BitTorrent, checked the
+same way, deleted after). The `downloader` pulls one 1.37 GB Ubuntu image
+(Raspberry Pi server); the `torrent` persona only torrents.
 
 More personas (#46), each on public endpoints (`HLS_URL`, `UPLOAD_URL`,
 `WS_URL`, `HEARTBEAT_URL` override them):

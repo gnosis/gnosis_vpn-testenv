@@ -186,7 +186,7 @@ def test_the_release_gate_launches_one_downloader_on_proxmox_then_basic_in_pairs
     spec = gvpn_e2e.load_spec(HERE.parent / "fleets" / "gvpn-e2e-release-gate.toml", personas)
     runs = [(g["persona"], g["count"], g["geo_dispersion"]) for _, g in gvpn_e2e.launches(spec)]
     assert runs == [("downloader", 1, 0)] + [("basic", 2, 2)] * 10  # the downloader first: its pull spans the whole gate
-    assert personas["downloader"]["actions"] == {"ubuntu_image": 1} and personas["torrent"]["actions"] == {"torrent": 1}
+    assert personas["downloader"]["sequence"] == ["ubuntu_image"] and personas["torrent"]["actions"] == {"torrent": 1}
 
 
 def test_aria2_summary_line():

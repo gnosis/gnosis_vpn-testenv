@@ -119,9 +119,9 @@ def http_parallel(ctx):
 
 
 def ubuntu_image(ctx):
-    """The newest Ubuntu live-server ISO (4 GB) over HTTPS, hashed as it streams and checked against SHA256SUMS, nothing
-    on disk. Big on purpose: a long pull spends the client's PIX allocation, so it has to allocate again mid-transfer.
-    Judged on progress, not completion: still moving bytes when the time runs out is ok."""
+    """An Ubuntu image over HTTPS (`ubuntu_image`, default the newest 4 GB live-server ISO), hashed as it streams and
+    checked against SHA256SUMS, nothing on disk. Big on purpose: a long pull spends the client's PIX allocation, so it
+    has to allocate again mid-transfer. Judged on progress: still moving bytes when the time runs out is ok."""
     url = ctx.cfg.get("ubuntu_image") or UBUNTU_IMAGE or f"{UBUNTU}/{ctx.cfg.get('ubuntu_series', 'noble')}/"
     base, name = url.rsplit("/", 1)
     try:

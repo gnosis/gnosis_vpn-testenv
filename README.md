@@ -316,8 +316,8 @@ the env knobs, and the obscura caveats.
 
 ## Release gate
 
-Before a client release, run 1 `downloader` (big pulls, 90 min), then 20 `basic`
-users on 2 sites, against the `snapshot` build on piz-palu-prod (gitops
+Before a client release, run 1 `downloader` (one 1.37 GB pull, 45 min), then 20
+`basic` users on 2 sites, against the `snapshot` build on piz-palu-prod (gitops
 gvpn-e2e):
 
 ```sh
