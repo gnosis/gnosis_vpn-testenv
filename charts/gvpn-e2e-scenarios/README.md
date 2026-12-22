@@ -1,53 +1,44 @@
 # gvpn-e2e-scenarios
 
-The resources of the e2e tests of the [hoprd-operator](https://github.com/hoprnet/hoprd-operator), one file each in [`templates/`](templates). Terms as in `docs/test-model.md`.
+Helm chart with the resources the [hoprd-operator](https://github.com/hoprnet/hoprd-operator) runs as e2e tests. What a test case, scenario and execution are is defined in [`docs/test-model.md`](../../docs/test-model.md); this file only says how to define and run them.
 
-| resource | what it is | files |
+## Define
+
+One file per resource in [`templates/`](templates), named `<kind>-<name>.yaml`:
+
+| kind | file | you change it to |
 |---|---|---|
-| `GnosisVPNTestCase` | a persona, and how it is run | `testcase-<persona>.yaml` |
-| `GnosisVPNTestEnvironment` | the VM a test runs on: size, placement, telemetry | `environment-<name>.yaml` |
-| `GnosisVPNSUT` | the client under test: version, config, identity pool (the network) | `sut-<name>.yaml` |
-| `GnosisVPNTestScenario` | test cases, each in an environment and `count` times; a default SUT | `scenario-<name>.yaml` |
-| `GnosisVPNTestRun` | one launch of a scenario. It can replace the SUT. Its executions, one per VM, are in `.status.executions` | [`examples/`](examples) |
+| `GnosisVPNTestEnvironment` | `environment-<name>.yaml` | change the VM: size, placement, telemetry |
+| `GnosisVPNSUT` | `sut-<name>.yaml` | change the client under test: version, config |
+| `GnosisVPNTestCase` | `testcase-<persona>.yaml` | add a test: copy one, change `name` and `args` |
+| `GnosisVPNTestScenario` | `scenario-<name>.yaml` | choose which test cases run, `count` times each, in which environment |
 
-What the files share is in [`values.yaml`](values.yaml). To add a test case, copy a `testcase-` file and change its name and `args`, then list it in a scenario.
 
-## Run a scenario
+Shared defaults are in [`values.yaml`](values.yaml). Every field of every kind, with its default, is in [`examples/*-full.yaml`](examples).
 
-A scenario runs nothing. Each run sets only what changes: usually the client version, and while developing a test, the `ref` of its test case (`spec.testCases: [{name, ref}]`), so no test case is copied.
+A scenario runs nothing by itself. To run one, create a `GnosisVPNTestRun`.
+
+## Run
 
 ```sh
 kubectl create -f charts/gvpn-e2e-scenarios/examples/testrun-release-gate.yaml
-kubectl get gvpntestrun -w                 # phase, verdict and passed executions
+kubectl get gvpntestrun -w                                       # phase and verdict
 kubectl get gvpntestrun <run> -o jsonpath='{.status.executions}' | jq
 ```
 
-The verdict of an execution comes from the exit code of its command: `0` PASS, `3` INCONCLUSIVE (the test could not run), any other FAIL. A run ends when every execution has ended, and it
-succeeds only if all passed. Logs of the VMs are in Graylog. To forward the metrics of the clients, give the environment of the scenario a `telemetry` (`environment-vm-default-telemetry.yaml`).
+A run sets only what changes from its scenario: usually the client version, or, while you develop a test, the test case `ref` (`spec.testCases: [{name, ref}]`), so nothing is copied.
 
-## Parameters
+An execution passes on exit code `0`, is INCONCLUSIVE on `3` and fails on anything else. The run succeeds only if every execution passed. Logs are in Graylog.
 
-Every field of each resource, with its default: [`environment-full.yaml`](examples/environment-full.yaml), [`sut-full.yaml`](examples/sut-full.yaml), [`testcase-full.yaml`](examples/testcase-full.yaml),
-[`scenario-full.yaml`](examples/scenario-full.yaml) and [`testrun-full.yaml`](examples/testrun-full.yaml).
+## Debug
 
-## Debug a run
+Machines power off when their test ends, but the pod stays `Completed`: `kubectl logs <pod> -c guest-console-log` shows the whole run.
 
-A machine is powered off when its test ends (pass or fail): its pod stays `Completed`, so `kubectl logs <pod> -c guest-console-log` still shows the whole run,
-and its `GnosisVPNClient` moves to the phase `Stopped`. Both go away when the run is deleted, after the `ttlSecondsAfterFinished` of the scenario.
-
-To keep a machine up and send commands to the guest, set `keepRunning` in the run: `OnFailure` keeps the machines of a run that
-failed, `Always` keeps them all, and `Never` (the default) powers them off. A kept machine holds its identity until the run is deleted.
+To keep a machine up, set `keepRunning` in the run (`OnFailure`, `Always`; default `Never`), then:
 
 ```sh
-just debug release-gate                      # a shell in the guest of the first run of the scenario (execution 0)
-just debug release-gate 2                    # the guest of execution 2
-just debug release-gate 0 "journalctl -u gnosisvpn -n 50"
+just debug release-gate                 # shell in execution 0 of the scenario's first run
+just debug release-gate 2 "journalctl -u gnosisvpn -n 50"
 ```
 
-A kept machine also has a real terminal on its serial console, with no SSH. Run `virtctl` from your own workspace, with the kubeconfig of the cluster (it talks to the Kubernetes API, not to the pod): log in as `ubuntu` with the password of the Secret `<client>-console` (the client is `<run>-0`),
-and leave with `ctrl-]`.
-
-```sh
-kubectl -n gvpn-e2e get secret <run>-0-console -o jsonpath='{.data.password}' | base64 -d
-virtctl console -n gvpn-e2e <run>-0
-```
+For a serial console instead, use `virtctl console -n gvpn-e2e <run>-0`. The `ubuntu` password is in the Secret `<run>-0-console`. Leave with `ctrl-]`.
