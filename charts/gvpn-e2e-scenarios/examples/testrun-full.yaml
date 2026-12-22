@@ -13,6 +13,6 @@ spec:
     envVars:                                # added to those of the SUT; one with the same name replaces it. Default: none
       RUST_BACKTRACE: "1"
   testCases:                                # changes to test cases the scenario lists, without copying them
-    - name: basic-quick
+    - name: full-example
       ref: feat/gvpn-e2e-operator-scenarios # branch, tag or commit of the test, instead of the test case's
   keepRunning: OnFailure                    # Never | OnFailure | Always. Default: Never
