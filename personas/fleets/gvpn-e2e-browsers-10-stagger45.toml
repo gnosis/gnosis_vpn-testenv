@@ -1,0 +1,12 @@
+# 10 browsers on the app's Auto exit, 10 min, one gvpn-e2e-run per client started 45 s apart.
+# For boot time: each client is its own workflow (bootstrap, VM, install, connect), so the starts do not overlap much.
+network     = "piz-palu-prod"
+duration    = "10m"
+seed        = 45
+testenv_ref = "main"
+stagger     = "45s"
+client_version = "snapshot"
+
+[[group]]
+persona = "browser"
+count   = 10

@@ -142,6 +142,53 @@ def test_the_newest_iso_is_torrented():
     assert actions.latest_iso(sums, "wsl") is None
 
 
+def test_the_ubuntu_image_streams_through_curl_and_is_checked_against_its_sha256sums(tmp_path, monkeypatch):
+    import hashlib
+    import io
+    import os
+
+    curl = tmp_path / "curl"
+    curl.write_text("#!/bin/sh\nprintf image-bytes\n"
+                    "printf '{\"http_code\":200,\"size_download\":11,\"speed_download\":1000,\"time_total\":%s}' "
+                    "\"${FAKE_SECS:-0.1}\" >&2\nexit \"${FAKE_RC:-0}\"\n")
+    curl.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    sums = {"line": ""}
+    monkeypatch.setattr(actions.urllib.request, "urlopen", lambda url, timeout: io.BytesIO(sums["line"].encode()))
+    ctx = runtime.Ctx({"ubuntu_image": "https://x/noble/u.img"}, random.Random(1), tmp_path, "")
+
+    sums["line"] = hashlib.sha256(b"image-bytes").hexdigest() + " *u.img\n"
+    outcome, m = actions.ubuntu_image(ctx)
+    assert outcome == "ok" and m["image"] == "u.img" and m["bytes"] == 11
+    sums["line"] = "ab" * 32 + " *u.img\n"
+    assert actions.ubuntu_image(ctx)[0] == "checksum"
+    sums["line"] = "ab" * 32 + " *other.img\n"
+    assert actions.ubuntu_image(ctx)[0] == "error"
+    sums["line"] = (hashlib.sha256(b"image-bytes").hexdigest() + " *ubuntu-24.04.5-live-server-amd64.iso\n"
+                    + "ab" * 32 + " *ubuntu-24.04.4-live-server-amd64.iso\n")
+    outcome, m = actions.ubuntu_image(runtime.Ctx({}, random.Random(1), tmp_path, ""))
+    assert outcome == "ok" and m["image"] == "ubuntu-24.04.5-live-server-amd64.iso"  # the newest ISO by default
+
+    sums["line"] = hashlib.sha256(b"image-bytes").hexdigest() + " *u.img\n"
+    timed = runtime.Ctx({"ubuntu_image": "https://x/noble/u.img", "ubuntu_image_max_s": 100}, random.Random(1), tmp_path, "")
+    monkeypatch.setenv("FAKE_RC", "28")
+    monkeypatch.setenv("FAKE_SECS", "100")
+    outcome, m = actions.ubuntu_image(timed)
+    assert outcome == "ok" and not m["complete"]  # out of time while still moving: progress is what counts
+    monkeypatch.setenv("FAKE_SECS", "30")
+    assert actions.ubuntu_image(timed)[0] == "stalled"  # curl's --speed-time gave up long before --max-time
+
+
+def test_the_release_gate_launches_one_downloader_on_proxmox_then_basic_in_pairs():
+    from personas import gvpn_e2e
+
+    personas = runtime.load_personas(HERE.parent / "personas.toml")
+    spec = gvpn_e2e.load_spec(HERE.parent / "fleets" / "gvpn-e2e-release-gate.toml", personas)
+    runs = [(g["persona"], g["count"], g["geo_dispersion"]) for _, g in gvpn_e2e.launches(spec)]
+    assert runs == [("downloader", 1, 0)] + [("basic", 2, 2)] * 10  # the downloader first: its pull spans the whole gate
+    assert personas["downloader"]["sequence"] == ["ubuntu_image"] and personas["torrent"]["actions"] == {"torrent": 1}
+
+
 def test_aria2_summary_line():
     m = actions.SUMMARY.search("[#0be1c1 1.7MiB/3.7GiB(0%) CN:12 SD:0 DL:2.5MiB ETA:13h6m6s]")
     assert m.group(4) == "12" and actions.to_bytes(m.group(5)) == 2.5 * 1024**2
@@ -164,6 +211,13 @@ def fake_client(tmp_path, monkeypatch):
     ran = []
     monkeypatch.setitem(actions.ACTIONS, "tour", lambda ctx: (ran.append(ctx.exit), ("ok", {}))[1])
     return ran
+
+
+def test_the_last_session_stays_connected_for_linger_before_it_disconnects(fake_client, tmp_path):
+    cfg = {"sequence": ["tour"], "settle_s": 0, "quickprobe_top": 0}
+    label = runtime.run("basic", cfg, duration=None, seed=1, exit_policy="auto", out=tmp_path / "o", network="t", linger=120)
+    events = [json.loads(line) for line in (tmp_path / "o" / "events.jsonl").read_text().splitlines()]
+    assert [e["action"] for e in events][-3:] == ["tour", "linger", "disconnect"] and label == "PASS"
 
 
 def test_a_sequence_persona_falls_back_when_auto_pick_does_not_connect(fake_client, tmp_path, monkeypatch):
@@ -257,7 +311,7 @@ def test_a_dead_browser_is_restarted_and_not_judged(fake_client, tmp_path, monke
     monkeypatch.setitem(actions.ACTIONS, "browse", lambda ctx: ("ok", {}))
     cfg = {"actions": {"browse": 1}, "think": ["0s", "0s"], "session": ["1h", "1h"], "settle_s": 0,
            "connect_timeout_s": 0, "dest_ready_timeout_s": 0, "quickprobe_top": 0}
-    label = runtime.run("browser", cfg, duration=0.3, seed=1, exit_policy="auto", out=tmp_path / "o", network="t")
+    label = runtime.run("browser", cfg, duration=1, seed=1, exit_policy="auto", out=tmp_path / "o", network="t")
     events = report.read_events(tmp_path / "o" / "events.jsonl")
     assert [e["action"] for e in events].count("browser_restart") == 1 and not started
     assert label == "PASS"
@@ -346,7 +400,7 @@ def test_collect_reads_each_vms_results_from_its_run_out(tmp_path):
         json.dumps({"phases": {"pre_run": {"exit": 100}, "run": {"exit": "skipped"}}}))
     rc = gvpn_e2e.collect(tmp_path, {"network": "t", "group": [{"persona": "browser", "count": 5}]})
     md = (tmp_path / "fleet-report.md").read_text()
-    assert rc == 3 and "gvpn-e2e-abc/vm-0 | browser | 3 | PASS" in md
+    assert rc == 3 and "gvpn-e2e-abc/vm-0 |  | browser | 3 | PASS" in md
     assert "rc pre_run=100" in md and "rc no VM results" in md and "unreadable results" in md and md.count("MISSING") == 4
     assert (tmp_path / "gvpn-e2e-abc" / "vm-0" / "events.jsonl").exists()
     assert (tmp_path / "gvpn-e2e-abc" / "vm-0" / "worker.log.gz").read_text() == "w"
@@ -406,7 +460,7 @@ def test_client_bin_puts_the_merge_build_of_the_newest_built_commit_on_a_testenv
     assert env["PERSONA_CLIENT_BIN_URL"] == url and env["PERSONA_CLIENT_BIN_SHA256"] == digest
 
 
-def test_a_fleet_without_cluster_access_stops_before_any_launch(tmp_path, monkeypatch):
+def test_a_fleet_without_access_stops_before_any_launch(tmp_path, monkeypatch):
     import subprocess
 
     from personas import gvpn_e2e
@@ -416,7 +470,9 @@ def test_a_fleet_without_cluster_access_stops_before_any_launch(tmp_path, monkey
     monkeypatch.setattr(gvpn_e2e.subprocess, "Popen", lambda *a, **k: pytest.fail("launched without access"))
     personas = runtime.load_personas(HERE.parent / "personas.toml")
     spec = HERE.parent / "fleets" / "gvpn-e2e-one-each.toml"
-    assert gvpn_e2e.run(spec, personas, gvpn_e2e_run="x", results=tmp_path / "r", dry_run=False) == 2
+    (script := tmp_path / "gvpn-e2e-run").touch()
+    assert gvpn_e2e.run(spec, personas, gvpn_e2e_run=str(script), results=tmp_path / "r", dry_run=False) == 2
+    assert "missing" in gvpn_e2e.preflight(str(tmp_path / "no-gitops"))
 
 
 def test_a_fleet_with_an_unpushed_testenv_ref_stops_before_any_launch(tmp_path, monkeypatch):
@@ -425,15 +481,18 @@ def test_a_fleet_with_an_unpushed_testenv_ref_stops_before_any_launch(tmp_path, 
     from personas import gvpn_e2e
 
     def run(cmd, **k):
-        ok = cmd[0] == "kubectl" or cmd[-1] == "main"
-        return subprocess.CompletedProcess(cmd, 0 if ok else 2, stdout="yes" if cmd[0] == "kubectl" else "")
+        ok = cmd[0] in ("kubectl", "gcloud") or cmd[-1] == "main"
+        out = {"kubectl": "yes", "gcloud": "someone@example.org"}.get(cmd[0], "")
+        return subprocess.CompletedProcess(cmd, 0 if ok else 2, stdout=out)
 
     monkeypatch.setattr(gvpn_e2e.subprocess, "run", run)
     monkeypatch.setattr(gvpn_e2e.subprocess, "Popen", lambda *a, **k: pytest.fail("launched an unpushed ref"))
     personas = runtime.load_personas(HERE.parent / "personas.toml")
     spec = tmp_path / "s.toml"
     spec.write_text('network = "piz-palu-prod"\ntestenv_ref = "em/not-pushed"\n[[group]]\npersona = "browser"\n')
-    assert gvpn_e2e.run(spec, personas, gvpn_e2e_run="x", results=tmp_path / "r", dry_run=False) == 2
+    (script := tmp_path / "gvpn-e2e-run").touch()
+    assert gvpn_e2e.preflight(str(script)) is None
+    assert gvpn_e2e.run(spec, personas, gvpn_e2e_run=str(script), results=tmp_path / "r", dry_run=False) == 2
     assert gvpn_e2e.ref_pushed("main")
 
 
@@ -458,6 +517,8 @@ def test_a_fleet_leaves_its_spec_with_the_clients_per_launch(tmp_path, monkeypat
     assert gvpn_e2e.run(spec, personas, gvpn_e2e_run="x", results=tmp_path / "r", dry_run=True) == 0
     written = json.loads((tmp_path / "r" / "spec.json").read_text())
     assert written["launches"] == [1, 1, 1] and written["client_version"] == "1.4.1" and written["duration"] == "20m"
+    gvpn_e2e.run(spec, personas, gvpn_e2e_run="x", results=tmp_path / "o", dry_run=True, testenv_ref_override="em/x")
+    assert json.loads((tmp_path / "o" / "spec.json").read_text())["testenv_ref"] == "em/x"  # a branch, the spec untouched
 
 
 def test_a_fleet_spreads_each_group_over_locations_and_refuses_a_spread_it_cannot_make(tmp_path):
@@ -489,6 +550,30 @@ def test_a_fleet_spreads_each_group_over_locations_and_refuses_a_spread_it_canno
         load('lifetime = "2d"\n[[group]]\npersona = "browser"\n')
     with pytest.raises(ValueError, match="0 to 50"):
         load('geo_dispersion = "2"\n[[group]]\npersona = "browser"\ncount = 4\n')
+
+
+def test_geo_places_every_client_and_a_staggered_launch_keeps_its_proportions(tmp_path):
+    from personas import gvpn_e2e
+
+    personas = runtime.load_personas(HERE.parent / "personas.toml")
+    spec = gvpn_e2e.load_spec(HERE.parent / "fleets" / "gvpn-e2e-browsers-50-geo.toml", personas)
+    runs = gvpn_e2e.launches(spec)
+    assert len(runs) == 10 and all(g["count"] == 5 for _, g in runs)
+    cmd = gvpn_e2e.command(spec, runs[0][1], "x", Path("r"))
+    assert cmd[cmd.index("--geo") + 1] == "eu/fi-hel=2,eu/de-fra=1,us/us-east=1,asia/sg=1" and "--geo-dispersion" not in cmd
+    one = {**spec, "stagger": None}
+    assert [g["count"] for _, g in gvpn_e2e.launches(one)] == [25, 25]
+
+    def load(text):
+        (tmp_path / "s.toml").write_text('network = "piz-palu-prod"\n' + text)
+        return gvpn_e2e.load_spec(tmp_path / "s.toml", personas)
+
+    with pytest.raises(ValueError, match="sum to 3"):
+        load('geo = { "us" = 3 }\n[[group]]\npersona = "browser"\ncount = 4\n')
+    with pytest.raises(ValueError, match="don't go together"):
+        load('geo_dispersion = 2\ngeo = { "us" = 2, "asia" = 2 }\n[[group]]\npersona = "browser"\ncount = 4\n')
+    with pytest.raises(ValueError, match="continent"):
+        load('geo = { "US East" = 4 }\n[[group]]\npersona = "browser"\ncount = 4\n')
 
 
 MASTER = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=6000000\nhi/p.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2000000\nmid/p.m3u8\n"

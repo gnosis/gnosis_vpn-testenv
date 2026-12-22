@@ -1,0 +1,25 @@
+# One VM per #46 persona, 30 min: six gvpn-e2e runs side by side, latest snapshot client.
+# The idler's one idle lasts to the run's end and is judged; `human` thinks 10-40 min between 22:00 and 07:00 UTC.
+network        = "piz-palu-prod"
+duration       = "30m"
+seed           = 46
+testenv_ref    = "main"
+client_version = "snapshot"
+
+[[group]]
+persona = "streamer"
+
+[[group]]
+persona = "uploader"
+
+[[group]]
+persona = "chatty"
+
+[[group]]
+persona = "idler"
+
+[[group]]
+persona = "human"
+
+[[group]]
+persona = "chaos"

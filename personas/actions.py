@@ -1,19 +1,38 @@
 """Persona actions. Each takes the run context and returns (outcome, metrics); outcome "ok" or a failure label."""
+import base64
 import hashlib
 import json
 import os
 import re
 import shutil
+import socket
+import ssl
+import struct
 import subprocess
+import threading
 import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from pathlib import Path
+from urllib.parse import urljoin, urlparse
+
+from . import client
 
 E2E = Path(__file__).resolve().parent.parent / "e2e"
 URL_100M = os.environ.get("DOWNLOAD_URL", "https://cachefly.cachefly.net/100mb.test")
 URL_1G = os.environ.get("DOWNLOAD_1G_URL", "https://fsn1-speed.hetzner.com/1GB.bin")
 UBUNTU = os.environ.get("UBUNTU_RELEASES", "https://releases.ubuntu.com")
+UBUNTU_IMAGE = os.environ.get("UBUNTU_IMAGE_URL", "")  # empty: the newest live-server ISO under UBUNTU
+HLS = os.environ.get("HLS_URL", "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8")
+UPLOAD_URL = os.environ.get("UPLOAD_URL", "https://speed.cloudflare.com/__up")
+HEARTBEAT_URL = os.environ.get("HEARTBEAT_URL", "https://www.gstatic.com/generate_204")
+WS_URL = os.environ.get("WS_URL", "wss://echo.websocket.org/")
+CHATTY_URLS = ["https://www.gstatic.com/generate_204", "https://www.cloudflare.com/cdn-cgi/trace",
+               "https://www.google.com/robots.txt", "https://en.wikipedia.org/robots.txt", "https://github.com/robots.txt",
+               "https://www.bbc.co.uk/robots.txt", "https://www.amazon.com/robots.txt"]
+DNS_DOMAINS = ["google.com", "wikipedia.org", "github.com", "bbc.co.uk", "amazon.com", "cloudflare.com", "reddit.com",
+               "youtube.com", "cnn.com", "microsoft.com", "apple.com", "netflix.com"]
 # The release gate's rule (e2e/aggregate.mjs): the tour passes when these sites load.
 GATE_REQUIRED_SITES = os.environ.get("GATE_REQUIRED_SITES", "wikipedia,bbc,github,amazon").split(",")
 
@@ -75,6 +94,10 @@ def curl_download(url, max_time):
         rc, w = r.returncode, json.loads(r.stdout or "{}")
     except (subprocess.TimeoutExpired, ValueError):
         rc, w = 28, {}
+    return curl_result(rc, w)
+
+
+def curl_result(rc, w):
     size = int(w.get("size_download") or 0)
     outcome = classify(rc, int(w.get("http_code") or 0), size)
     return outcome, {"bytes": size, "mbps": round(float(w.get("speed_download") or 0) * 8 / 1e6, 2),
@@ -93,6 +116,44 @@ def http_parallel(ctx):
     bad = [o for o, _ in runs if o != "ok"]
     return (bad[0] if bad else "ok"), {"transfers": n, "mbps_total": round(sum(m["mbps"] for _, m in runs), 2),
                                        "mbps_each": [m["mbps"] for _, m in runs], "outcomes": [o for o, _ in runs]}
+
+
+def ubuntu_image(ctx):
+    """An Ubuntu image over HTTPS (`ubuntu_image`, default the newest 4 GB live-server ISO), hashed as it streams and
+    checked against SHA256SUMS, nothing on disk. Big on purpose: a long pull spends the client's PIX allocation, so it
+    has to allocate again mid-transfer. Judged on progress: still moving bytes when the time runs out is ok."""
+    url = ctx.cfg.get("ubuntu_image") or UBUNTU_IMAGE or f"{UBUNTU}/{ctx.cfg.get('ubuntu_series', 'noble')}/"
+    base, name = url.rsplit("/", 1)
+    try:
+        sums = urllib.request.urlopen(f"{base}/SHA256SUMS", timeout=60).read().decode()
+    except OSError as e:
+        return "error", {"image": name, "error": f"SHA256SUMS: {e}"}
+    if name:
+        m = re.search(rf"^([0-9a-f]{{64}}) \*?{re.escape(name)}$", sums, re.M)
+        found = (name, m.group(1)) if m else None
+    else:
+        found = latest_iso(sums, ctx.cfg.get("ubuntu_flavour", "live-server-amd64"))
+    if not found:
+        return "error", {"image": name, "error": "not in SHA256SUMS"}
+    name, sha = found
+    url, max_s, digest = f"{base}/{name}", ctx.cap(ctx.cfg.get("ubuntu_image_max_s", 10800)), hashlib.sha256()
+    stall = ["--speed-limit", "1", "--speed-time", str(int(ctx.stall_s))]
+    with subprocess.Popen(["curl", "-sS", "--max-time", str(max_s), *stall, "-w", "%{stderr}%{json}", url],
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as p:
+        for chunk in iter(lambda: p.stdout.read(1 << 20), b""):
+            digest.update(chunk)
+        err = p.stderr.read().decode(errors="replace")
+    try:
+        w = json.loads(err[err.index("{"):])
+    except ValueError:
+        w = {}
+    outcome, metrics = curl_result(p.returncode, w)
+    if p.returncode == 28 and metrics["bytes"]:
+        # curl's rc 28 is both limits: --max-time (out of time, still moving) and --speed-time (stalled)
+        outcome = "ok" if metrics["secs"] >= max_s - 5 else "stalled"
+    elif outcome == "ok" and digest.hexdigest() != sha:
+        outcome = "checksum"
+    return outcome, {"image": name, "complete": p.returncode == 0, **metrics}
 
 
 # [#0be1c1 1.7MiB/3.7GiB(0%) CN:1 SD:0 DL:84KiB ETA:13h6m6s]
@@ -186,5 +247,334 @@ def tour(ctx):
     return ("ok" if not reasons else "gate"), metrics
 
 
-ACTIONS = {f.__name__: f for f in (browse, crawl, http_1g, http_parallel, torrent, tour)}
+def fetch(url, timeout=30):
+    # Wikipedia refuses urllib's default User-Agent
+    req = urllib.request.Request(url, headers={"User-Agent": "gnosis-vpn-testenv-persona/1.0"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+def hls_segments(url, kbps):
+    """[(secs, url)] of the variant with the highest bandwidth at or below kbps (else the lowest)."""
+    text = fetch(url).decode()
+    variants = re.findall(r"#EXT-X-STREAM-INF:.*?BANDWIDTH=(\d+).*\n(\S+)", text)
+    if variants:
+        fits = [v for v in variants if int(v[0]) <= kbps * 1000]
+        bw, uri = max(fits, key=lambda v: int(v[0])) if fits else min(variants, key=lambda v: int(v[0]))
+        url = urljoin(url, uri)
+        text = fetch(url).decode()
+    return [(float(d), urljoin(url, u)) for d, u in re.findall(r"#EXTINF:([\d.]+).*\n(\S+)", text)]
+
+
+def stream(ctx):
+    """A player on an HLS VOD at a fixed bitrate: starts after stream_buffer_s of media, keeps at most 30 s ahead.
+    A segment that lands after the buffer ran dry is an underrun; the player stalls for as long."""
+    play_s = ctx.cap(ctx.cfg.get("stream_s", 300))
+    buffer_s = ctx.cfg.get("stream_buffer_s", 10)
+    try:
+        segs = hls_segments(HLS, ctx.cfg.get("stream_kbps", 2500))
+    except (OSError, ValueError) as e:
+        return "error", {"error": f"playlist: {e}"}
+    if not segs:
+        return "error", {"error": "playlist has no segments"}
+    t0 = time.monotonic()
+    media = got = 0.0
+    started = stalled = None
+    underruns, n, fetch_s = 0, 0, 0.0
+    while started is None or time.monotonic() - started - stalled < play_s:
+        if time.monotonic() >= ctx.end:
+            return "cut", {"segments": n, "underruns": underruns}
+        if started is not None:
+            ahead = media - (time.monotonic() - started - stalled)
+            if ahead > 30:
+                time.sleep(ahead - 30)
+        secs, url = segs[n % len(segs)]
+        f0 = time.monotonic()
+        try:
+            got += len(fetch(url))
+        except OSError as e:
+            return "error", {"segments": n, "underruns": underruns, "error": f"segment {n}: {e}"}
+        now = time.monotonic()
+        fetch_s += now - f0
+        if started is not None and (dry := (now - started - stalled) - media) > 0:
+            underruns += 1
+            stalled += dry
+        media += secs
+        n += 1
+        if started is None and media >= buffer_s:
+            started, stalled = now, 0.0
+            startup_s = now - t0
+    metrics = {"segments": n, "underruns": underruns, "rebuffer_s": round(stalled, 1), "startup_s": round(startup_s, 1),
+               "mbps": round(got * 8 / fetch_s / 1e6, 2) if fetch_s else None}
+    return ("ok" if underruns <= ctx.cfg.get("stream_max_underruns", 0) else "underrun"), metrics
+
+
+def upload(ctx):
+    """A large POST of upload_mb (a sparse file: no disk); no progress for `stall` aborts it as a stall."""
+    mb = ctx.cfg.get("upload_mb", 200)
+    src = ctx.out / "upload.bin"
+    with open(src, "wb") as f:
+        f.truncate(mb * 1_000_000)
+    max_s = ctx.cap(ctx.cfg.get("upload_max_s", 900))
+    try:
+        r = subprocess.run(["curl", "-sS", "-o", "/dev/null", "-X", "POST", "-H", "Expect:", "-H",
+                            "Content-Type: application/octet-stream", "-T", str(src), "--max-time", str(max_s),
+                            "--speed-limit", "1", "--speed-time", str(int(ctx.stall_s)), "-w", "%{json}", UPLOAD_URL],
+                           capture_output=True, text=True, timeout=max_s + 30)
+        rc, w = r.returncode, json.loads(r.stdout or "{}")
+    except (subprocess.TimeoutExpired, ValueError):
+        rc, w = 28, {}
+    finally:
+        src.unlink(missing_ok=True)
+    size = int(w.get("size_upload") or 0)
+    return classify(rc, int(w.get("http_code") or 0), size), {
+        "bytes": size, "mbps": round(float(w.get("speed_upload") or 0) * 8 / 1e6, 2),
+        "secs": round(float(w.get("time_total") or 0), 1)}
+
+
+def heartbeat(timeout=5):
+    """ms of one tiny HTTPS request through the tunnel, or None."""
+    t0 = time.monotonic()
+    try:
+        fetch(HEARTBEAT_URL, timeout)
+    except OSError:
+        return None
+    return round((time.monotonic() - t0) * 1000)
+
+
+def ws_frame(opcode, payload):
+    """A client frame: masked, as RFC 6455 requires."""
+    mask = os.urandom(4)
+    n = len(payload)
+    head = bytes([0x80 | opcode]) + (bytes([0x80 | n]) if n < 126 else bytes([0x80 | 126]) + struct.pack(">H", n))
+    return head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+
+
+def ws_read(f):
+    """(opcode, payload) of the next server frame (unmasked), from the socket's buffered reader."""
+    def exact(k):
+        buf = f.read(k)
+        if len(buf) < k:
+            raise ConnectionError("closed")
+        return buf
+    b0, b1 = exact(2)
+    n = b1 & 0x7F
+    n = struct.unpack(">H", exact(2))[0] if n == 126 else struct.unpack(">Q", exact(8))[0] if n == 127 else n
+    return b0 & 0x0F, exact(n)
+
+
+def ws_echo(url, stop, every, res):
+    """One WebSocket held open, echoing a message every `every` s; res gets pings, rtt_ms and the drop reason."""
+    u = urlparse(url)
+    try:
+        tls = ssl.create_default_context()
+        tls.minimum_version = ssl.TLSVersion.TLSv1_2
+        sock = tls.wrap_socket(socket.create_connection((u.hostname, u.port or 443), 10), server_hostname=u.hostname)
+        sock.settimeout(10)
+        key = base64.b64encode(os.urandom(16)).decode()
+        sock.sendall(f"GET {u.path or '/'} HTTP/1.1\r\nHost: {u.hostname}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                     f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n".encode())
+        f = sock.makefile("rb")  # buffered: a frame sent right behind the handshake is not lost
+        status = f.readline()
+        if b" 101 " not in status:
+            raise ConnectionError(status.decode(errors="replace").strip() or "closed during handshake")
+        while f.readline() not in (b"\r\n", b""):
+            pass
+        n = 0
+        while not stop.wait(0 if n == 0 else every):
+            msg = f"persona {n}".encode()
+            t0 = time.monotonic()
+            sock.sendall(ws_frame(1, msg))
+            while True:
+                op, data = ws_read(f)
+                if op == 8:
+                    raise ConnectionError("server closed")
+                if op == 9:
+                    sock.sendall(ws_frame(10, data))
+                if op == 1 and data == msg:
+                    break
+            res["rtt_ms"].append(round((time.monotonic() - t0) * 1000))
+            n += 1
+        sock.close()
+    except (OSError, ConnectionError, ValueError) as e:
+        res["drop"] = repr(e)[:200]
+
+
+def resolve(pool, host):
+    """True when the resolver answered (an address or NXDOMAIN), False on a timeout or a server failure."""
+    try:
+        pool.submit(socket.getaddrinfo, host, 443).result(timeout=10)
+    except socket.gaierror as e:
+        return e.errno in (socket.EAI_NONAME, getattr(socket, "EAI_NODATA", socket.EAI_NONAME))
+    except (FutureTimeout, OSError):
+        return False
+    return True
+
+
+def chatty(ctx):
+    """chatty_s of small HTTPS requests and DNS lookups (a random label each: no cache hits) beside one WebSocket.
+    Fail: the WebSocket drops, dns_burst lookups fail in a row, or more than 10 % of the requests fail."""
+    end = time.monotonic() + ctx.cap(ctx.cfg.get("chatty_s", 120))
+    stop, ws = threading.Event(), {"rtt_ms": [], "drop": None}
+    t = threading.Thread(target=ws_echo, args=(WS_URL, stop, ctx.cfg.get("ws_ping_s", 10), ws), daemon=True)
+    t.start()
+    req = req_fail = dns = dns_fail = run = worst = 0
+    with ThreadPoolExecutor(2) as pool:
+        while time.monotonic() < end and not ws["drop"]:
+            host = f"p{ctx.rng.randrange(1 << 30):x}.{ctx.rng.choice(DNS_DOMAINS)}"
+            ok = resolve(pool, host)
+            dns, dns_fail, run = dns + 1, dns_fail + (not ok), 0 if ok else run + 1
+            worst = max(worst, run)
+            req += 1
+            try:
+                fetch(ctx.rng.choice(CHATTY_URLS), 10)
+            except OSError:
+                req_fail += 1
+            time.sleep(ctx.rng.uniform(0.2, 2))
+        stop.set()
+        t.join(15)
+    rtt = sorted(ws["rtt_ms"])
+    metrics = {"requests": req, "requests_failed": req_fail, "dns": dns, "dns_failed": dns_fail, "dns_worst_run": worst,
+               "ws_pings": len(rtt), "ws_rtt_p50_ms": rtt[len(rtt) // 2] if rtt else None, "error": ws["drop"]}
+    if ws["drop"]:
+        return "ws_drop", metrics
+    if worst >= ctx.cfg.get("dns_burst", 3):
+        return "dns_burst", metrics
+    return ("ok" if req_fail <= 0.1 * req else "requests"), metrics
+
+
+def idle(ctx):
+    """Connected and idle for idle_s with a heartbeat every heartbeat_s; heartbeat_fail misses in a row is a dead
+    tunnel (silent death, SURBs run out), which ends the action."""
+    end = time.monotonic() + ctx.cap(ctx.cfg.get("idle_s", 1800))
+    every, dead_after = ctx.cfg.get("heartbeat_s", 30), ctx.cfg.get("heartbeat_fail", 3)
+    ms, missed, run = [], 0, 0
+    while time.monotonic() < end:
+        hb = heartbeat()
+        missed, run = missed + (hb is None), 0 if hb is not None else run + 1
+        if hb is not None:
+            ms.append(hb)
+        if run >= dead_after:
+            return "dead", {"heartbeats": len(ms) + missed, "missed": missed}
+        time.sleep(max(0, min(every, end - time.monotonic())))
+    ms.sort()
+    return "ok", {"heartbeats": len(ms) + missed, "missed": missed, "hb_p50_ms": ms[len(ms) // 2] if ms else None,
+                  "hb_max_ms": ms[-1] if ms else None}
+
+
+# Chaos: each breaks the tunnel on purpose and is judged on recovery: a heartbeat through it within chaos_recover_s.
+# The detector is off meanwhile (the break is no drop of ours); a tunnel that does not come back is reconnected.
+def recovered(ctx, since):
+    deadline = since + ctx.cfg.get("chaos_recover_s", 180)
+    while time.monotonic() < min(deadline, ctx.end):
+        if heartbeat() is not None:
+            return round(time.monotonic() - since, 1)
+        time.sleep(2)
+    return None
+
+
+def chaos(ctx, breaks):
+    ctx.detector.arm(None)
+    try:
+        why = breaks()
+    finally:
+        if client.connected_to(client.status()) != ctx.exit:
+            client.connect(ctx.exit, 180, 150)
+        ctx.detector.arm(ctx.exit)
+    return why
+
+
+def background_download(res):
+    res["outcome"], m = curl_download(URL_100M, 120)
+    res["mbps"] = m.get("mbps")
+
+
+def switch_exit(ctx):
+    """Mid-download, the user picks another exit (connect while connected, as the app switches)."""
+    others = [e["id"] for e in client.ranked_exits(client.status()) if e["id"] != ctx.exit]
+    if not others:
+        return "infra", {"error": "no other routable exit"}
+    to, metrics = ctx.rng.choice(others), {}
+
+    def breaks():
+        dl = {}
+        t = threading.Thread(target=background_download, args=(dl,), daemon=True)
+        t.start()
+        time.sleep(ctx.rng.uniform(*ctx.cfg.get("switch_after_s", [5, 20])))
+        t0 = time.monotonic()
+        if client.ctl("connect", to) is None:
+            return "switch_rejected"
+        if not client.wait_for(lambda st: client.connected_to(st) == to, ctx.cap(150)):
+            return "switch_timeout"
+        ctx.exit = to
+        metrics.update(to=to, switch_s=round(time.monotonic() - t0, 1), recover_s=recovered(ctx, t0))
+        t.join(130)
+        metrics.update(download=dl.get("outcome"), download_mbps=dl.get("mbps"))
+        return "ok" if metrics["recover_s"] is not None else "no_recovery"
+    return chaos(ctx, breaks), metrics
+
+
+def reconnect(ctx):
+    metrics = {}
+
+    def breaks():
+        t0 = time.monotonic()
+        ok, why = client.connect(ctx.exit, ctx.cap(180), ctx.cap(150))
+        metrics.update(connect_s=round(time.monotonic() - t0, 1), recover_s=recovered(ctx, t0) if ok else None)
+        return "ok" if metrics["recover_s"] is not None else why or "no_recovery"
+    return chaos(ctx, breaks), metrics
+
+
+def worker_restart(ctx):
+    """stop-client then start-client: the worker (hoprd inside) boots again and the session is set up anew."""
+    metrics = {}
+
+    def breaks():
+        t0 = time.monotonic()
+        client.ctl("stop-client")
+        client.wait_for(lambda st: client.run_mode(st) == "not_running", 60)
+        if not client.ensure_running(ctx.cfg.get("keepalive", "2h"), ctx.cap(ctx.cfg.get("worker_start_timeout_s", 600))):
+            return "worker_not_back"
+        t1 = time.monotonic()
+        metrics["worker_s"] = round(t1 - t0, 1)
+        ok, why = client.connect(ctx.exit, ctx.cap(300), ctx.cap(150))
+        metrics["recover_s"] = recovered(ctx, t1) if ok else None  # from the worker being back: its boot is worker_s
+        return "ok" if metrics["recover_s"] is not None else why or "no_recovery"
+    return chaos(ctx, breaks), metrics
+
+
+def uplink():
+    """The interface of the main table's default route: the one the HOPR transport uses, not the tunnel."""
+    r = subprocess.run(["ip", "-o", "route", "show", "default"], capture_output=True, text=True)
+    return next((ln.split(" dev ")[1].split()[0] for ln in r.stdout.splitlines()
+                 if " dev " in ln and not ln.split(" dev ")[1].startswith("wg")), None)
+
+
+def netem(ctx):
+    """netem_s of loss and delay on the uplink (sudo tc, persona-run.sh allows it), then recovery once it is lifted."""
+    loss, delay = ctx.cfg.get("netem_loss", "5%"), ctx.cfg.get("netem_delay", "100ms")
+    tc = ["sudo", "-n", "tc", "qdisc"]
+    try:
+        dev = uplink()
+        rc = subprocess.run([*tc, "replace", "dev", dev, "root", "netem", "loss", loss, "delay", delay],
+                            capture_output=True).returncode if dev else 1
+    except OSError:
+        dev, rc = None, 1
+    if rc:
+        return "infra", {"error": f"cannot apply netem on {dev}"}
+    metrics = {"dev": dev, "loss": loss, "delay": delay}
+    try:
+        end, ms = time.monotonic() + ctx.cap(ctx.cfg.get("netem_s", 60)), []
+        while time.monotonic() < end:
+            ms.append(heartbeat(10))
+            time.sleep(5)
+        metrics["during_ok"] = f"{sum(x is not None for x in ms)}/{len(ms)}"
+    finally:
+        subprocess.run([*tc, "del", "dev", dev, "root"], capture_output=True)
+    metrics["recover_s"] = recovered(ctx, time.monotonic())
+    return ("ok" if metrics["recover_s"] is not None else "no_recovery"), metrics
+
+
+ACTIONS = {f.__name__: f for f in (browse, crawl, http_1g, http_parallel, ubuntu_image, torrent, tour, stream, upload, chatty,
+                                       idle, switch_exit, reconnect, worker_restart, netem)}
 BROWSER_ACTIONS = {"browse", "crawl", "tour"}

@@ -1,0 +1,21 @@
+# Every pool identity (50) as a browser on the app's Auto exit, 20 min: 20 on Proxmox (Helsinki), 10 on each GCE
+# site (Frankfurt, US east, Singapore). One gvpn-e2e-run per launch of 5 in those proportions, 30 s apart: the 10
+# launches take 4.5 min, less than a run lasts, so no identity is released and claimed twice.
+network        = "piz-palu-prod"
+duration       = "20m"
+seed           = 50
+testenv_ref    = "main"
+client_bin     = "main"
+stagger        = "30s"
+client_version = "snapshot"
+
+# two groups only because a group may hold at most 30 (one claim); with stagger each launch claims 5
+[[group]]
+persona = "browser"
+count   = 25
+geo     = { "eu/fi-hel" = 10, "eu/de-fra" = 5, "us/us-east" = 5, "asia/sg" = 5 }
+
+[[group]]
+persona = "browser"
+count   = 25
+geo     = { "eu/fi-hel" = 10, "eu/de-fra" = 5, "us/us-east" = 5, "asia/sg" = 5 }

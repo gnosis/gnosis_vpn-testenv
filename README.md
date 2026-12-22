@@ -314,6 +314,21 @@ speedtest passes), which is why it is a separate opt-in recipe rather than part
 of `up`. See [`e2e/README.md`](e2e/README.md) for what each measurement means,
 the env knobs, and the obscura caveats.
 
+## Release gate
+
+Before a client release, run 1 `downloader` (one 1.37 GB pull, 45 min), then 20
+`basic` users on 2 sites, against the `snapshot` build on piz-palu-prod (gitops
+gvpn-e2e):
+
+```sh
+# Headscale VPN up, in the gitops dev shell (cd ../gitops && nix develop), gcloud authed: see the doc
+just release-gate --dry-run    # prints the gvpn-e2e-run calls, starts nothing
+just release-gate              # exit 0 PASS, 1 FAIL, 2 cannot start, 3 INCONCLUSIVE
+```
+
+What it runs, what you need before running it and how to read the verdict:
+[docs/release-gate.md](docs/release-gate.md).
+
 ## Regression suite
 
 [docs/regression-catalogue.md](docs/regression-catalogue.md) describes 32 tests

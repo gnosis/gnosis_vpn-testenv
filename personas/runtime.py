@@ -36,6 +36,13 @@ def span(rng, pair):
     return rng.uniform(lo, hi)
 
 
+def think(cfg, hour):
+    """`night_think` replaces `think` in the `night` hours (UTC, [from, to)): a human slows down at night."""
+    lo, hi = cfg.get("night", [0, 0])
+    night = lo <= hour < hi if lo <= hi else hour >= lo or hour < hi
+    return cfg["night_think"] if night and "night_think" in cfg else cfg["think"]
+
+
 def pick(rng, weights):
     return rng.choices(list(weights), weights=list(weights.values()))[0]
 
@@ -115,7 +122,7 @@ def verdict(events, fail):
     """PASS / FAIL / INCONCLUSIVE from the events, against the persona's fail thresholds."""
     fail = {**DEFAULT_FAIL, **fail}
     acts = [e for e in events if e["action"] not in ("session_drop", "session_recovered", "session_lost", "rx_stall",
-                                                     "disconnect", "browser_restart")]
+                                                     "disconnect", "linger", "browser_restart", "quickprobe")]
     judged = [e for e in acts if e["outcome"] not in ("infra", "fallback", "cut")]
     failed = [e for e in judged if e["outcome"] != "ok"]
     counts = {"actions": len(judged), "failed": len(failed), "infra": sum(e["outcome"] == "infra" for e in acts),
@@ -139,6 +146,7 @@ def verdict(events, fail):
 class Ctx:
     def __init__(self, cfg, rng, out, cdp):
         self.cfg, self.rng, self.out, self.cdp, self.exit = cfg, rng, out, cdp, None
+        self.detector = None   # chaos actions switch it off while they break the tunnel
         self.stall_s = seconds(cfg.get("stall", "60s"))
         self.recover_s = seconds(cfg.get("recover", "120s"))
         self.end = math.inf    # the run's end: no action may run past it
@@ -175,6 +183,25 @@ def start_obscura(out, port):
     return p
 
 
+def quick_probe_top(events, exits, left):
+    """Quick-probes the exits one at a time, as the app does before Auto trusts one; returns those that failed."""
+    failed = set()
+    for exit_id in exits:
+        t0 = time.monotonic()
+        qp = client.quick_probe(exit_id, left(35))
+        secs = round(time.monotonic() - t0, 1)
+        if qp is None:
+            events.emit("quickprobe", "fail", exit=exit_id, detail="no result", metrics={"secs": secs})
+        elif qp["type"] == "failed":
+            failed.add(exit_id)
+            events.emit("quickprobe", "fail", exit=exit_id, detail="failed", error=qp.get("error"), metrics={"secs": secs})
+        else:
+            slots = ((qp.get("load") or {}).get("slots") or {}).get("available")
+            events.emit("quickprobe", "ok", exit=exit_id,
+                        metrics={"secs": secs, "status_rtt": qp.get("status_rtt"), "slots": slots})
+    return failed
+
+
 def connect_auto(events, policy, cfg, end=math.inf):
     """Connects as a user would: the policy's exit, or Auto's pick falling back to the next ranked one."""
     left = lambda secs: max(1, int(min(secs, end - time.monotonic())))  # noqa: E731
@@ -185,7 +212,10 @@ def connect_auto(events, policy, cfg, end=math.inf):
         if policy.startswith("spread:") and ranked:  # client i of a fleet starts at rank i, so a group spreads out
             k = int(policy.split(":")[1]) % len(ranked)
             ranked = ranked[k:] + ranked[:k]
-        candidates = ranked[:EXIT_FALLBACKS + 1]
+        failed = quick_probe_top(events, ranked[:cfg.get("quickprobe_top", 3)], left)
+        if policy == "auto":  # the checks feed the quality score
+            ranked = [e["id"] for e in client.ranked_exits(client.status())]
+        candidates = [e for e in ranked if e not in failed][:EXIT_FALLBACKS + 1]
         if not candidates:
             events.emit("connect", "infra", error="no routable, graded exit")
             return None
@@ -206,13 +236,13 @@ def connect_auto(events, policy, cfg, end=math.inf):
     return None
 
 
-def run(name, cfg, *, duration, seed, exit_policy, out, network, cdp_port=9222):
+def run(name, cfg, *, duration, seed, exit_policy, out, network, linger=0, cdp_port=9222):
     out.mkdir(parents=True, exist_ok=True)
     rng = random.Random(seed)
     events = Events(out / "events.jsonl", client=socket.gethostname(), persona=name, network=network, seed=seed,
                     client_version=client.version())
     ctx = Ctx(cfg, rng, out, f"ws://127.0.0.1:{cdp_port}/devtools/browser")
-    detector = Detector(events, ctx.stall_s, ctx.recover_s)
+    detector = ctx.detector = Detector(events, ctx.stall_s, ctx.recover_s)
     stop = threading.Event()
     threading.Thread(target=detector.watch, args=(stop,), daemon=True).start()
     sequence = list(cfg.get("sequence", []))
@@ -253,12 +283,20 @@ def run(name, cfg, *, duration, seed, exit_policy, out, network, cdp_port=9222):
                     outcome, metrics = "error", {"error": repr(e)}
                 detector.busy = False
                 cut = outcome != "ok" and time.monotonic() >= end - 1  # stopped by the run's end, not judged
-                events.emit(action, "ok" if outcome == "ok" else "cut" if cut else "fail", exit=ctx.exit, detail=outcome,
+                logged = "ok" if outcome == "ok" else "infra" if outcome == "infra" else "cut" if cut else "fail"
+                events.emit(action, logged, exit=ctx.exit, detail=outcome,
                             metrics={"secs": round(time.monotonic() - t0, 1), **metrics})
                 if sequence and not todo:
                     break
                 if not sequence:
-                    time.sleep(max(0, min(span(rng, cfg["think"]), session_end - time.monotonic())))
+                    hour = datetime.now(timezone.utc).hour
+                    time.sleep(max(0, min(span(rng, think(cfg, hour)), session_end - time.monotonic())))
+            final = sequence or time.monotonic() >= end - 1
+            if linger and final and not detector.lost:
+                # the exit needs the session up to collect the last PIX deposits and the SURBs that pay for them
+                detector.arm(None)
+                time.sleep(linger)
+                events.emit("linger", "ok", exit=ctx.exit, metrics={"secs": linger})
             detector.arm(None)
             ok = client.disconnect(cfg.get("disconnect_timeout_s", 60))
             events.emit("disconnect", "ok" if ok else "fail", exit=ctx.exit)
@@ -273,7 +311,7 @@ def run(name, cfg, *, duration, seed, exit_policy, out, network, cdp_port=9222):
             obscura.terminate()
     label, reasons, counts = verdict(report.read_events(out / "events.jsonl"), cfg.get("fail", {}))
     v = {"persona": name, "verdict": label, "reasons": reasons, "counts": counts, "seed": seed, "network": network,
-         "exit_policy": exit_policy, "duration_s": duration}
+         "exit_policy": exit_policy, "duration_s": duration, "host": os.environ.get("PERSONA_HOST") or None}
     (out / "verdict.json").write_text(json.dumps(v, indent=2) + "\n")
     report.write_persona(out, v)
     print(f"verdict {label} {'; '.join(reasons)} {counts}", flush=True)
