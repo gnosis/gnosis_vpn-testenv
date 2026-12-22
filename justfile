@@ -445,6 +445,10 @@ test-scripts:
 persona *args:
     python3 -m personas run {{ args }}
 
+# run a fleet spec on gvpn-e2e (personas/README.md), e.g. just fleet personas/fleets/gvpn-e2e-downloader-1.toml --dry-run
+fleet spec *args:
+    python3 -m personas gvpn-e2e {{ spec }} {{ args }}
+
 # the release gate on gvpn-e2e (docs/release-gate.md): 1 downloader, then 20 basic users on 2 sites, against the snapshot
 # client; exit 0 PASS, 1 FAIL, 2 cannot start, 3 INCONCLUSIVE. Run it in the gitops dev shell, VPN up, gcloud authed.
 # e.g. just release-gate --dry-run, just release-gate --client-version 1.6.0
