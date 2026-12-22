@@ -82,7 +82,7 @@ Plain functions `action(ctx) -> outcome`, one event each.
 | `tour`                     | the run.sh tour in Python: full harness pass (sites, crawl, speedtest, ping), then 3 x 100 MB; judged by the release-gate rule                                                  |
 | `browse`, `crawl`          | `node e2e/harness.mjs` with `HARNESS_ACTION=visit\|crawl`: new single-action mode, obscura started once per persona                                                             |
 | `http_1g`, `http_parallel` | curl, `-w '%{json}'`; parallel = k transfers at once                                                                                                                            |
-| `ubuntu_image`             | curl on the newest Ubuntu live-server ISO (3 GiB, `UBUNTU_IMAGE_URL`), hashed while it streams, SHA256 checked against `SHA256SUMS`; nothing on disk                          |
+| `ubuntu_image`             | curl on the newest Ubuntu live-server ISO (3 GiB, `UBUNTU_IMAGE_URL`), hashed while it streams, SHA256 checked against `SHA256SUMS`; nothing on disk                            |
 | `torrent`                  | `aria2c` on the Ubuntu live-server ISO torrent (3.7 GiB): `--seed-time=0`, capped upload, SHA256 checked against `SHA256SUMS`, file deleted after                               |
 | more (#46)                 | `stream`, `upload`, `chatty`, `idle` on public endpoints; chaos (`switch_exit`, `reconnect`, `worker_restart`, `netem`) judged on recovery. Calls (UDP echo, WebRTC) still open |
 
