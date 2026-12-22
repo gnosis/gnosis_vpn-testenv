@@ -95,7 +95,7 @@ args=(--out "$out" --network "$NET" --seed "$seed" --exit-policy "${PERSONA_EXIT
 [ -z "${PERSONA_DURATION:-}" ] || args+=(--duration "$PERSONA_DURATION")
 log "persona $PERSONA seed $seed"
 rc=0
-(cd "$src" && as_u env TORRENT_WORK_DIR="$H/torrent" nix develop --accept-flake-config -c bash -c \
+(cd "$src" && as_u env TORRENT_WORK_DIR="$H/torrent" PERSONA_HOST="${GVPN_E2E_HOST:-}" nix develop --accept-flake-config -c bash -c \
     '(cd e2e && npm ci --omit=dev --silent) && exec python3 -m personas run "$@"' _ "$PERSONA" "${args[@]}") || rc=$?
 
 # The exits settle this client's PIX deposits while it is still up; the VM is deleted right after this script

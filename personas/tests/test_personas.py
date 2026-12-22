@@ -393,7 +393,7 @@ def test_collect_reads_each_vms_results_from_its_run_out(tmp_path):
         json.dumps({"phases": {"pre_run": {"exit": 100}, "run": {"exit": "skipped"}}}))
     rc = gvpn_e2e.collect(tmp_path, {"network": "t", "group": [{"persona": "browser", "count": 5}]})
     md = (tmp_path / "fleet-report.md").read_text()
-    assert rc == 3 and "gvpn-e2e-abc/vm-0 | browser | 3 | PASS" in md
+    assert rc == 3 and "gvpn-e2e-abc/vm-0 |  | browser | 3 | PASS" in md
     assert "rc pre_run=100" in md and "rc no VM results" in md and "unreadable results" in md and md.count("MISSING") == 4
     assert (tmp_path / "gvpn-e2e-abc" / "vm-0" / "events.jsonl").exists()
     assert (tmp_path / "gvpn-e2e-abc" / "vm-0" / "worker.log.gz").read_text() == "w"
@@ -543,6 +543,30 @@ def test_a_fleet_spreads_each_group_over_locations_and_refuses_a_spread_it_canno
         load('lifetime = "2d"\n[[group]]\npersona = "browser"\n')
     with pytest.raises(ValueError, match="0 to 50"):
         load('geo_dispersion = "2"\n[[group]]\npersona = "browser"\ncount = 4\n')
+
+
+def test_geo_places_every_client_and_a_staggered_launch_keeps_its_proportions(tmp_path):
+    from personas import gvpn_e2e
+
+    personas = runtime.load_personas(HERE.parent / "personas.toml")
+    spec = gvpn_e2e.load_spec(HERE.parent / "fleets" / "gvpn-e2e-browsers-50-geo.toml", personas)
+    runs = gvpn_e2e.launches(spec)
+    assert len(runs) == 10 and all(g["count"] == 5 for _, g in runs)
+    cmd = gvpn_e2e.command(spec, runs[0][1], "x", Path("r"))
+    assert cmd[cmd.index("--geo") + 1] == "eu/fi-hel=2,eu/de-fra=1,us/us-east=1,asia/sg=1" and "--geo-dispersion" not in cmd
+    one = {**spec, "stagger": None}
+    assert [g["count"] for _, g in gvpn_e2e.launches(one)] == [25, 25]
+
+    def load(text):
+        (tmp_path / "s.toml").write_text('network = "piz-palu-prod"\n' + text)
+        return gvpn_e2e.load_spec(tmp_path / "s.toml", personas)
+
+    with pytest.raises(ValueError, match="sum to 3"):
+        load('geo = { "us" = 3 }\n[[group]]\npersona = "browser"\ncount = 4\n')
+    with pytest.raises(ValueError, match="don't go together"):
+        load('geo_dispersion = 2\ngeo = { "us" = 2, "asia" = 2 }\n[[group]]\npersona = "browser"\ncount = 4\n')
+    with pytest.raises(ValueError, match="continent"):
+        load('geo = { "US East" = 4 }\n[[group]]\npersona = "browser"\ncount = 4\n')
 
 
 MASTER = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=6000000\nhi/p.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2000000\nmid/p.m3u8\n"

@@ -1,0 +1,13 @@
+# 4 browsers on each host site, 15 min: Proxmox in Helsinki and GCE in Frankfurt, US east and Singapore.
+# One gvpn-e2e-run per round of 4 (one client per site), 30 s apart.
+network        = "piz-palu-prod"
+duration       = "15m"
+seed           = 16
+testenv_ref    = "main"
+stagger        = "30s"
+client_version = "snapshot"
+geo            = { "eu/fi-hel" = 4, "eu/de-fra" = 4, "us/us-east" = 4, "asia/sg" = 4 }
+
+[[group]]
+persona = "browser"
+count   = 16

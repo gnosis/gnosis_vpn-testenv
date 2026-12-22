@@ -305,7 +305,7 @@ def run(name, cfg, *, duration, seed, exit_policy, out, network, cdp_port=9222):
             obscura.terminate()
     label, reasons, counts = verdict(report.read_events(out / "events.jsonl"), cfg.get("fail", {}))
     v = {"persona": name, "verdict": label, "reasons": reasons, "counts": counts, "seed": seed, "network": network,
-         "exit_policy": exit_policy, "duration_s": duration}
+         "exit_policy": exit_policy, "duration_s": duration, "host": os.environ.get("PERSONA_HOST") or None}
     (out / "verdict.json").write_text(json.dumps(v, indent=2) + "\n")
     report.write_persona(out, v)
     print(f"verdict {label} {'; '.join(reasons)} {counts}", flush=True)

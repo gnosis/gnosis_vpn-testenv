@@ -134,6 +134,15 @@ multiple of N. N can't exceed the group's `count`.
 `fleets/gvpn-e2e-browsers-36-geo.toml` runs every pool identity over 2
 locations.
 
+`geo = { "eu/fi-hel" = 2, "us/us-east" = 1 }` (top level, or per group) places
+the clients on named sites instead (gitops `--geo`, `<continent>` or
+`<continent>/<region>`); the counts sum to the group's `count`, and it can't go
+with `geo_dispersion` >= 1. The sites on piz-palu-prod: `eu/fi-hel` (Proxmox),
+`eu/de-fra`, `us/us-east` and `asia/sg` (GCE). With `stagger`, each launch is
+the smallest one that keeps the proportions: 20/10/10/10 launches 2/1/1/1, ten
+times. The fleet report shows each client's host.
+`fleets/gvpn-e2e-browsers-16-sites.toml` runs 4 browsers on each site.
+
 `lifetime` (spec, e.g. `"1h"`): how long the VMs live, from placement. Default:
 the workflow's 2 h, longer when `duration` needs it. It must cover boot,
 `duration` and `linger`.
