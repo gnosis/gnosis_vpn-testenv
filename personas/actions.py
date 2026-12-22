@@ -23,6 +23,7 @@ E2E = Path(__file__).resolve().parent.parent / "e2e"
 URL_100M = os.environ.get("DOWNLOAD_URL", "https://cachefly.cachefly.net/100mb.test")
 URL_1G = os.environ.get("DOWNLOAD_1G_URL", "https://fsn1-speed.hetzner.com/1GB.bin")
 UBUNTU = os.environ.get("UBUNTU_RELEASES", "https://releases.ubuntu.com")
+UBUNTU_IMAGE = os.environ.get("UBUNTU_IMAGE_URL", "")  # empty: the newest live-server ISO under UBUNTU
 HLS = os.environ.get("HLS_URL", "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8")
 UPLOAD_URL = os.environ.get("UPLOAD_URL", "https://speed.cloudflare.com/__up")
 HEARTBEAT_URL = os.environ.get("HEARTBEAT_URL", "https://www.gstatic.com/generate_204")
@@ -93,6 +94,10 @@ def curl_download(url, max_time):
         rc, w = r.returncode, json.loads(r.stdout or "{}")
     except (subprocess.TimeoutExpired, ValueError):
         rc, w = 28, {}
+    return curl_result(rc, w)
+
+
+def curl_result(rc, w):
     size = int(w.get("size_download") or 0)
     outcome = classify(rc, int(w.get("http_code") or 0), size)
     return outcome, {"bytes": size, "mbps": round(float(w.get("speed_download") or 0) * 8 / 1e6, 2),
@@ -111,6 +116,44 @@ def http_parallel(ctx):
     bad = [o for o, _ in runs if o != "ok"]
     return (bad[0] if bad else "ok"), {"transfers": n, "mbps_total": round(sum(m["mbps"] for _, m in runs), 2),
                                        "mbps_each": [m["mbps"] for _, m in runs], "outcomes": [o for o, _ in runs]}
+
+
+def ubuntu_image(ctx):
+    """An Ubuntu image over HTTPS (`ubuntu_image`, default the newest 4 GB live-server ISO), hashed as it streams and
+    checked against SHA256SUMS, nothing on disk. Big on purpose: a long pull spends the client's PIX allocation, so it
+    has to allocate again mid-transfer. Judged on progress: still moving bytes when the time runs out is ok."""
+    url = ctx.cfg.get("ubuntu_image") or UBUNTU_IMAGE or f"{UBUNTU}/{ctx.cfg.get('ubuntu_series', 'noble')}/"
+    base, name = url.rsplit("/", 1)
+    try:
+        sums = urllib.request.urlopen(f"{base}/SHA256SUMS", timeout=60).read().decode()
+    except OSError as e:
+        return "error", {"image": name, "error": f"SHA256SUMS: {e}"}
+    if name:
+        m = re.search(rf"^([0-9a-f]{{64}}) \*?{re.escape(name)}$", sums, re.M)
+        found = (name, m.group(1)) if m else None
+    else:
+        found = latest_iso(sums, ctx.cfg.get("ubuntu_flavour", "live-server-amd64"))
+    if not found:
+        return "error", {"image": name, "error": "not in SHA256SUMS"}
+    name, sha = found
+    url, max_s, digest = f"{base}/{name}", ctx.cap(ctx.cfg.get("ubuntu_image_max_s", 10800)), hashlib.sha256()
+    stall = ["--speed-limit", "1", "--speed-time", str(int(ctx.stall_s))]
+    with subprocess.Popen(["curl", "-sS", "--max-time", str(max_s), *stall, "-w", "%{stderr}%{json}", url],
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as p:
+        for chunk in iter(lambda: p.stdout.read(1 << 20), b""):
+            digest.update(chunk)
+        err = p.stderr.read().decode(errors="replace")
+    try:
+        w = json.loads(err[err.index("{"):])
+    except ValueError:
+        w = {}
+    outcome, metrics = curl_result(p.returncode, w)
+    if p.returncode == 28 and metrics["bytes"]:
+        # curl's rc 28 is both limits: --max-time (out of time, still moving) and --speed-time (stalled)
+        outcome = "ok" if metrics["secs"] >= max_s - 5 else "stalled"
+    elif outcome == "ok" and digest.hexdigest() != sha:
+        outcome = "checksum"
+    return outcome, {"image": name, "complete": p.returncode == 0, **metrics}
 
 
 # [#0be1c1 1.7MiB/3.7GiB(0%) CN:1 SD:0 DL:84KiB ETA:13h6m6s]
@@ -532,6 +575,6 @@ def netem(ctx):
     return ("ok" if metrics["recover_s"] is not None else "no_recovery"), metrics
 
 
-ACTIONS = {f.__name__: f for f in (browse, crawl, http_1g, http_parallel, torrent, tour, stream, upload, chatty,
+ACTIONS = {f.__name__: f for f in (browse, crawl, http_1g, http_parallel, ubuntu_image, torrent, tour, stream, upload, chatty,
                                        idle, switch_exit, reconnect, worker_restart, netem)}
 BROWSER_ACTIONS = {"browse", "crawl", "tour"}

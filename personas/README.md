@@ -2,7 +2,9 @@
 
 One persona drives one Gnosis VPN client on this machine (a guest of the fleet,
 or a host running the client) and judges it from what it did. Design and the
-fleet spec: [docs/personas-design.md](../docs/personas-design.md).
+fleet spec: [docs/personas-design.md](../docs/personas-design.md). The release
+gate (`just release-gate`) is a fleet of them:
+[docs/release-gate.md](../docs/release-gate.md).
 
 ```sh
 nix develop -c just persona basic                       # the release-gate tour once, the app's Auto exit
@@ -12,8 +14,12 @@ nix develop -c just persona browser --exit-policy <exit id>
 ```
 
 Definitions live in `personas.toml`; actions in `actions.py`: `tour`, `browse`,
-`crawl`, `http_1g`, `http_parallel`, `torrent` (the newest Ubuntu live-server
-ISO, 3.7 GiB, checked against `SHA256SUMS`, deleted after).
+`crawl`, `http_1g`, `http_parallel`, `ubuntu_image` (an Ubuntu image over HTTPS,
+by default the newest 4 GB live-server ISO, hashed while it streams and checked
+against `SHA256SUMS`; judged on progress, so running out of time while bytes
+still move is ok), `torrent` (the live-server ISO over BitTorrent, checked the
+same way, deleted after). The `downloader` pulls one 1.37 GB Ubuntu image
+(Raspberry Pi server); the `torrent` persona only torrents.
 
 More personas (#46), each on public endpoints (`HLS_URL`, `UPLOAD_URL`,
 `WS_URL`, `HEARTBEAT_URL` override them):
@@ -65,7 +71,7 @@ machine's whole traffic goes through the tunnel while a persona runs.
 
 A fleet spec (`personas/fleets/*.toml`) runs on the hoprnet/gitops gvpn-e2e
 workflow: one fresh Proxmox VM per client, the client installed by the workflow,
-an identity from its pool (36 on piz-palu-prod), the persona cloned from
+an identity from its pool (50 on piz-palu-prod), the persona cloned from
 `testenv_ref`. Gitops background: `docs/dynamic-vms/gvpn-e2e-guide.md`.
 
 ### Setup (once)
@@ -74,7 +80,7 @@ an identity from its pool (36 on piz-palu-prod), the persona cloned from
    `argocd/apps/gvpn-e2e-tests/values-prod.yaml`.
 2. hoprnet/gitops is checked out next to this repo (`../gitops`): the fleet
    calls `../gitops/scripts/gvpn-e2e-run` (`--gvpn-e2e-run` to point elsewhere).
-3. The VPN (Headscale) is up; on Linux, `tailscale up --accept-routes`.
+3. The VPN is up.
 4. In the gitops dev shell (`kubectl`, `jq`, `gcloud` with
    `gke-gcloud-auth-plugin`):
 

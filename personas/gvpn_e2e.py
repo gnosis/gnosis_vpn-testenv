@@ -112,14 +112,21 @@ def client_version(spec):
         return json.load(r)["channels"]["stable"]["version"]
 
 
-def cluster_access():
-    """None when kubectl may start gvpn-e2e runs, else why not: checked once, not 30 times over a stagger."""
+def preflight(gvpn_e2e_run):
+    """None when this machine may start gvpn-e2e runs and fetch their logs, else why not: checked once, before any VM."""
+    if not Path(gvpn_e2e_run).is_file():
+        return f"{gvpn_e2e_run} is missing: check out hoprnet/gitops next to this repo, or pass --gvpn-e2e-run"
     try:
         r = subprocess.run(["kubectl", "auth", "can-i", "create", "workflows.argoproj.io", "-n", "gvpn-e2e-tests"],
                            capture_output=True, text=True, timeout=60)
+        if r.stdout.strip() != "yes":
+            why = (r.stderr.strip().splitlines() or [r.stdout.strip()])[-1]
+            return f"kubectl may not create workflows in gvpn-e2e-tests (gitops dev shell, VPN on, listed in runners?): {why}"
+        g = subprocess.run(["gcloud", "auth", "list", "--filter=status:ACTIVE", "--format=value(account)"],
+                           capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired) as e:
         return str(e)
-    return None if r.stdout.strip() == "yes" else (r.stderr.strip().splitlines() or [r.stdout.strip()])[-1]
+    return None if g.stdout.strip() else "gcloud has no active account, so the logs cannot be fetched: gcloud auth login"
 
 
 def command(spec, g, gvpn_e2e_run, results):
@@ -216,10 +223,14 @@ def ref_pushed(ref):
         return False
 
 
-def run(spec_path, personas, *, gvpn_e2e_run, results, dry_run):
+def run(spec_path, personas, *, gvpn_e2e_run, results, dry_run, client_version_override=None, testenv_ref_override=None):
     spec = load_spec(spec_path, personas)
-    if not dry_run and (why := cluster_access()):
-        print(f"cannot start gvpn-e2e runs (run in the gitops dev shell, VPN on): {why}", flush=True)
+    if client_version_override:
+        spec = {**spec, "client_version": client_version_override}
+    if testenv_ref_override:
+        spec = {**spec, "testenv_ref": testenv_ref_override}
+    if not dry_run and (why := preflight(gvpn_e2e_run)):
+        print(f"cannot start gvpn-e2e runs: {why}", flush=True)
         return 2
     if not dry_run and not ref_pushed(ref := spec.get("testenv_ref", "main")):
         print(f"testenv_ref {ref} is not on {TESTENV_REPO}: push it first", flush=True)
