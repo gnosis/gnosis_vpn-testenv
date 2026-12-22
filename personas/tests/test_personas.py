@@ -213,6 +213,13 @@ def fake_client(tmp_path, monkeypatch):
     return ran
 
 
+def test_the_last_session_stays_connected_for_linger_before_it_disconnects(fake_client, tmp_path):
+    cfg = {"sequence": ["tour"], "settle_s": 0, "quickprobe_top": 0}
+    label = runtime.run("basic", cfg, duration=None, seed=1, exit_policy="auto", out=tmp_path / "o", network="t", linger=120)
+    events = [json.loads(line) for line in (tmp_path / "o" / "events.jsonl").read_text().splitlines()]
+    assert [e["action"] for e in events][-3:] == ["tour", "linger", "disconnect"] and label == "PASS"
+
+
 def test_a_sequence_persona_falls_back_when_auto_pick_does_not_connect(fake_client, tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_CTL_DEAD", "a")
     cfg = {"sequence": ["tour"], "settle_s": 0, "connect_timeout_s": 0, "dest_ready_timeout_s": 0, "quickprobe_top": 0,
@@ -304,7 +311,7 @@ def test_a_dead_browser_is_restarted_and_not_judged(fake_client, tmp_path, monke
     monkeypatch.setitem(actions.ACTIONS, "browse", lambda ctx: ("ok", {}))
     cfg = {"actions": {"browse": 1}, "think": ["0s", "0s"], "session": ["1h", "1h"], "settle_s": 0,
            "connect_timeout_s": 0, "dest_ready_timeout_s": 0, "quickprobe_top": 0}
-    label = runtime.run("browser", cfg, duration=0.3, seed=1, exit_policy="auto", out=tmp_path / "o", network="t")
+    label = runtime.run("browser", cfg, duration=1, seed=1, exit_policy="auto", out=tmp_path / "o", network="t")
     events = report.read_events(tmp_path / "o" / "events.jsonl")
     assert [e["action"] for e in events].count("browser_restart") == 1 and not started
     assert label == "PASS"

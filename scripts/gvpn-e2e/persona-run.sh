@@ -93,16 +93,14 @@ seed=${PERSONA_SEED:-$RANDOM}
 seed=$(((seed + $(hostname | cksum | cut -d' ' -f1)) % 2147483647))
 args=(--out "$out" --network "$NET" --seed "$seed" --exit-policy "${PERSONA_EXIT_POLICY:-auto}")
 [ -z "${PERSONA_DURATION:-}" ] || args+=(--duration "$PERSONA_DURATION")
-log "persona $PERSONA seed $seed"
-rc=0
-(cd "$src" && as_u env TORRENT_WORK_DIR="$H/torrent" PERSONA_HOST="${GVPN_E2E_HOST:-}" nix develop --accept-flake-config -c bash -c \
-    '(cd e2e && npm ci --omit=dev --silent) && exec python3 -m personas run "$@"' _ "$PERSONA" "${args[@]}") || rc=$?
-
-# The exits settle this client's PIX deposits while it is still up; the VM is deleted right after this script
+# The persona stays connected this long after its last action, so the exit collects the last PIX deposits.
+# An env var, not a flag: an older testenv_ref would refuse an unknown flag on every VM.
 linger=${PERSONA_LINGER_S:-120}
 [[ "$linger" =~ ^[0-9]+$ ]] || linger=120
-log "linger ${linger}s"
-sleep "$linger"
+log "persona $PERSONA seed $seed"
+rc=0
+(cd "$src" && as_u env TORRENT_WORK_DIR="$H/torrent" PERSONA_HOST="${GVPN_E2E_HOST:-}" PERSONA_LINGER_S="$linger" nix develop --accept-flake-config -c bash -c \
+    '(cd e2e && npm ci --omit=dev --silent) && exec python3 -m personas run "$@"' _ "$PERSONA" "${args[@]}") || rc=$?
 
 log "report (exit $rc)"
 cat "$out/report.md" 2>/dev/null || echo "no report"

@@ -124,8 +124,10 @@ persona = "browser"
 count   = 3
 ```
 
-After the persona, the client stays up for `linger` (spec key, default `120s`)
-before the VM is deleted, so the exits can settle its PIX deposits.
+After its last action, a fleet client stays connected for `linger` (spec key,
+default `120s`), then disconnects, so the exit collects its last PIX deposits
+and their SURBs. `--linger` does the same for a local `personas run` (default
+0).
 
 `geo_dispersion = N` (top level, or per group) spreads each group's clients
 evenly over N host locations (gitops `--geo-dispersion`, 0 to 50). With
