@@ -7,7 +7,7 @@ How the persona work maps to standard testing vocabulary: ISTQB / IEEE 29119 for
 | level | here | example |
 |---|---|---|
 | test plan | which scenarios run, when, and what follows from the verdict | before a release, run the gate on snapshot; on FAIL, don't release (`docs/release-gate.md`) |
-| test scenario | a fleet spec: which test cases, how many executions of each, how they arrive, where, against which client | `release-gate`: basic 30m × 20 on 2 sites, then downloader 90m × 1 |
+| test scenario | a fleet spec: which test cases, how many executions of each, how they arrive, where, against which client | `release-gate`: basic 30m × 20 on 2 sites, after downloader 45m × 1 |
 | test case | a persona with a duration and its pass criteria | browser 20m |
 | test execution | one client (VM) running one test case | `gvpn-e2e-rm5bv/vm-0` |
 | test step | one action with its check | `browse wikipedia`, `ubuntu_image` |
@@ -16,23 +16,23 @@ The strategy above them: end to end on the real network with synthetic users, ju
 
 ## Test case
 
-A test case is defined once: what one user does, for how long, and when that counts as a failure. Name it by persona and duration: "browser 20m", "downloader 90m".
+A test case is defined once: what one user does, for how long, and when that counts as a failure. Name it by persona and duration: "browser 20m", "downloader 45m".
 
 | part | where it lives |
 |---|---|
 | procedure | the persona in `personas/personas.toml`: weighted actions, think time, sessions, or a fixed sequence |
 | duration | the group's `duration`, or the spec's as a default for every group |
 | pass criteria | the persona's `fail` thresholds: `action_fail_rate`, `session_drops`, `rx_stalls` |
-| oracle | each action's check (HTTP 200, sha256 against `SHA256SUMS`, the four required sites of the tour) and the detector (`session_drop`, `rx_stall`) |
+| oracle | each action's check (HTTP 200, sha256 against `SHA256SUMS`, the four required sites of the tour) and the detector (`session_drop`, `rx_stall`); an action still running when the time runs out is `cut`, not judged |
 | setup / teardown | preflight, connect, settle / disconnect |
 
-The same test case can run in several scenarios: "downloader 90m" alone and inside the gate. Same case, different load: a difference in the result is a finding.
+The same test case can run in several scenarios: "downloader 45m" alone and inside the gate. Same case, different load: a difference in the result is a finding.
 
 | test case | what it checks |
 |---|---|
 | basic, basic-quick | the release tour works through the tunnel: sites, crawl, speed test, ping, 100 MB pulls |
 | browser | page loads stay usable over a long browsing session |
-| downloader | sustained big transfers, long enough that the PIX allocation is spent and made again |
+| downloader | one big pull (1.37 GB, sha256 checked) pays PIX deposits mid-transfer; judged on progress, so still downloading at the end passes |
 | torrent | BitTorrent through the tunnel |
 | streamer | a fixed-bitrate stream plays without underruns |
 | uploader | sustained upstream transfers |
@@ -67,7 +67,7 @@ A fleet spec in `personas/fleets/`. It decides everything around the test cases:
 | `client_version`, `client_bin`, `network`, `testenv_ref`, `seed` | the scenario: what is tested, on which network |
 | "every execution must pass" | the scenario's pass criteria |
 
-Scenario verdict: FAIL if any execution failed, PASS only if every execution passed, INCONCLUSIVE otherwise. Report: `fleet-report.md`, `fleet-verdict.json`.
+Scenario verdict: FAIL if any execution failed, PASS only if every execution passed, INCONCLUSIVE otherwise. Report: `fleet-report.md`, `fleet-verdict.json`. Run one: `just fleet personas/fleets/<spec>.toml`; the gate: `just release-gate`.
 
 | type | scenarios |
 |---|---|
@@ -108,4 +108,5 @@ Which scenarios run, when, and what the verdict means for a decision. Today ther
 
 - No result per test case within a scenario: `fleet-report.md` lists executions and the scenario verdict, not "basic 30m: 19 of 20 passed".
 - Pass criteria belong to the persona: a stricter test case needs its own persona, a scenario can't tighten them.
+- Funding isn't a precondition: a Safe too low for a PIX pool refill fails connects, and the run reads as FAIL instead of INCONCLUSIVE.
 - No traceability: the test cases name what they check (table above), not the requirement or risk they cover.
