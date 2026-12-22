@@ -3,7 +3,7 @@ kind: GnosisVPNTestCase
 metadata:
   name: downloader
   labels:
-    {{- include "gvpn-e2e-scenarios.labels" . | nindent 4 }}
+    {{- include "gvpn-e2e.labels" . | nindent 4 }}
 spec:
   repository: {{ .Values.testCase.repository }}
   ref: {{ .Values.testCase.ref }}

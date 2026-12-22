@@ -1,4 +1,4 @@
-# gvpn-e2e-scenarios
+# gvpn-e2e
 
 Helm chart with the resources the
 [hoprd-operator](https://github.com/hoprnet/hoprd-operator) runs as e2e tests.
@@ -25,7 +25,7 @@ A scenario runs nothing by itself. To run one, create a `GnosisVPNTestRun`.
 ## Run
 
 ```sh
-kubectl create -f charts/gvpn-e2e-scenarios/examples/testrun-release-gate.yaml
+kubectl create -f charts/gvpn-e2e/examples/testrun-release-gate.yaml
 kubectl get gvpntestrun -w                                       # phase and verdict
 kubectl get gvpntestrun <run> -o jsonpath='{.status.executions}' | jq
 ```

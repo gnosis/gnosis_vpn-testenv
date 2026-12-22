@@ -445,7 +445,7 @@ test-scripts:
 persona *args:
     python3 -m personas run {{ args }}
 
-# the test of the GnosisVPNTestCases (charts/gvpn-e2e-scenarios), e.g. just run-e2e browser --duration 20m. The client refuses root, so the persona runs as its user
+# the test of the GnosisVPNTestCases (charts/gvpn-e2e), e.g. just run-e2e browser --duration 20m. The client refuses root, so the persona runs as its user
 [positional-arguments]
 run-e2e *args:
     (cd e2e && npm ci --omit=dev --silent)

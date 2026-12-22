@@ -5,7 +5,7 @@ kind: GnosisVPNTestScenario
 metadata:
   name: release-gate
   labels:
-    {{- include "gvpn-e2e-scenarios.labels" . | nindent 4 }}
+    {{- include "gvpn-e2e.labels" . | nindent 4 }}
 spec:
   sut: piz-palu
   ttlSecondsAfterFinished: {{ .Values.ttlSecondsAfterFinished }}

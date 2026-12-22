@@ -1,6 +1,6 @@
 apiVersion: v2
-name: gvpn-e2e-scenarios
+name: gvpn-e2e
 description: GnosisVPNTestCase, GnosisVPNTestEnvironment, GnosisVPNSUT and GnosisVPNTestScenario resources of the hoprd-operator for the e2e tests of this repository
 type: application
-version: 0.1.0-rc.4
+version: 0.1.0
 appVersion: "0.1.0"

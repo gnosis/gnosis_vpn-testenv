@@ -4,7 +4,7 @@ kind: GnosisVPNTestEnvironment
 metadata:
   name: vm-default-telemetry
   labels:
-    {{- include "gvpn-e2e-scenarios.labels" . | nindent 4 }}
+    {{- include "gvpn-e2e.labels" . | nindent 4 }}
 spec:
   vm:
     cpuCores: 2

@@ -1,17 +1,17 @@
 name: Chart publish
-# Publishes the gvpn-e2e-scenarios chart to the Artifact Registry when its folder changes on main. A released version is never overridden
+# Publishes the gvpn-e2e chart to the Artifact Registry when its folder changes on main. A released version is never overridden
 on:
   push:
     branches: [main]
     paths:
-      - "charts/gvpn-e2e-scenarios/**"
+      - "charts/gvpn-e2e/**"
 concurrency:
   group: chart-publish
   cancel-in-progress: false
 permissions:
   contents: read
 env:
-  CHART_DIR: charts/gvpn-e2e-scenarios
+  CHART_DIR: charts/gvpn-e2e
   REGISTRY: oci://europe-west3-docker.pkg.dev/hoprassociation/helm-charts
 jobs:
   publish:
@@ -36,7 +36,7 @@ jobs:
         id: version
         run: |
           version=$(sed -n 's/^version: *//p' "$CHART_DIR/Chart.yaml" | head -n1)
-          tag="helm-gvpn-e2e-scenarios-${version}"
+          tag="helm-gvpn-e2e-${version}"
           if [ -n "$(git tag -l "$tag")" ]; then
             echo "::error::${version} is already released (tag ${tag}). Bump the chart version"
             exit 1
@@ -53,7 +53,7 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          if helm show chart "${REGISTRY}/gvpn-e2e-scenarios" --version "$VERSION" > /dev/null 2>&1; then
+          if helm show chart "${REGISTRY}/gvpn-e2e" --version "$VERSION" > /dev/null 2>&1; then
             echo "::error::${VERSION} already exists in the registry: a published version is never overridden"
             exit 1
           fi
@@ -62,7 +62,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           helm package "$CHART_DIR" --destination "$RUNNER_TEMP"
-          helm push "${RUNNER_TEMP}/gvpn-e2e-scenarios-${VERSION}.tgz" "$REGISTRY"
+          helm push "${RUNNER_TEMP}/gvpn-e2e-${VERSION}.tgz" "$REGISTRY"
       - name: Tag the release
         env:
           TAG: ${{ steps.version.outputs.tag }}

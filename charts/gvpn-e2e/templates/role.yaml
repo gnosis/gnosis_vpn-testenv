@@ -4,7 +4,7 @@ kind: Role
 metadata:
   name: gvpn-e2e-runner
   labels:
-    {{- include "gvpn-e2e-scenarios.labels" . | nindent 4 }}
+    {{- include "gvpn-e2e.labels" . | nindent 4 }}
 rules:
   - apiGroups: [hoprnet.org]
     resources: [gnosisvpntestruns]

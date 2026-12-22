@@ -4,7 +4,7 @@ kind: GnosisVPNSUT
 metadata:
   name: piz-palu
   labels:
-    {{- include "gvpn-e2e-scenarios.labels" . | nindent 4 }}
+    {{- include "gvpn-e2e.labels" . | nindent 4 }}
 spec:
   identityPoolName: {{ .Values.sut.identityPoolName }}
   version: {{ .Values.sut.version | quote }}

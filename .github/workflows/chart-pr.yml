@@ -1,10 +1,10 @@
 name: Chart PR
-# Lints the gvpn-e2e-scenarios chart and checks that its version was bumped (and is not an already released one)
+# Lints the gvpn-e2e chart and checks that its version was bumped (and is not an already released one)
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
-      - "charts/gvpn-e2e-scenarios/**"
+      - "charts/gvpn-e2e/**"
       - "scripts/check-chart-version.sh"
       - ".github/workflows/chart-*.yml"
 concurrency:
@@ -31,10 +31,10 @@ jobs:
           version: latest
           token: ${{ secrets.GITHUB_TOKEN }}
       - name: Lint
-        run: helm lint charts/gvpn-e2e-scenarios
+        run: helm lint charts/gvpn-e2e
       - name: Render
-        run: helm template charts/gvpn-e2e-scenarios > /dev/null
+        run: helm template charts/gvpn-e2e > /dev/null
       - name: Version is bumped and not released
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: scripts/check-chart-version.sh charts/gvpn-e2e-scenarios "$BASE_SHA"
+        run: scripts/check-chart-version.sh charts/gvpn-e2e "$BASE_SHA"

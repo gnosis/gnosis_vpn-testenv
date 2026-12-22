@@ -1,5 +1,5 @@
 # The release gate: its scenario runs 6 test executions at the same time (basic-quick x2, basic, browser x2, downloader), each with its own identity.
-#   kubectl create -f charts/gvpn-e2e-scenarios/examples/testrun-release-gate.yaml
+#   kubectl create -f charts/gvpn-e2e/examples/testrun-release-gate.yaml
 #   kubectl -n gvpn-e2e get gvpntestrun -w          # the phase of the run, its verdict, and its executions in .status.executions
 apiVersion: hoprnet.org/v1alpha1
 kind: GnosisVPNTestRun
