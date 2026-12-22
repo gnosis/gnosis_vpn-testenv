@@ -1,6 +1,6 @@
 #!/bin/bash
 # `run` script of the gitops gvpn-e2e workflow (Proxmox DynamicVMs): one persona against the client pre_run installed.
-# Settings come as --client-env (exported before every phase): PERSONA, PERSONA_DURATION, PERSONA_SEED, PERSONA_EXIT_POLICY, PERSONA_LINGER_S,
+# Settings come as --client-env (exported before every phase): PERSONA, PERSONA_DURATION, PERSONA_SEED, PERSONA_EXIT_POLICY, PERSONA_PIX_TIMEOUT_S,
 # TESTENV_REF, GNOSISVPN_NETWORK, PERSONA_CLIENT_BIN_URL and _SHA256. Stdout ends with the results as base64 tar.gz between markers (`personas collect` reads them).
 set -euo pipefail
 : "${PERSONA:?}" "${GNOSISVPN_NETWORK:?}"
@@ -93,13 +93,13 @@ seed=${PERSONA_SEED:-$RANDOM}
 seed=$(((seed + $(hostname | cksum | cut -d' ' -f1)) % 2147483647))
 args=(--out "$out" --network "$NET" --seed "$seed" --exit-policy "${PERSONA_EXIT_POLICY:-auto}")
 [ -z "${PERSONA_DURATION:-}" ] || args+=(--duration "$PERSONA_DURATION")
-# The persona stays connected this long after its last action, so the exit collects the last PIX deposits.
+# After its last action the persona downloads at most this long, until the exit can collect a PIX chunk.
 # An env var, not a flag: an older testenv_ref would refuse an unknown flag on every VM.
-linger=${PERSONA_LINGER_S:-120}
-[[ "$linger" =~ ^[0-9]+$ ]] || linger=120
+pix_timeout=${PERSONA_PIX_TIMEOUT_S:-1500}
+[[ "$pix_timeout" =~ ^[0-9]+$ ]] || pix_timeout=1500
 log "persona $PERSONA seed $seed"
 rc=0
-(cd "$src" && as_u env TORRENT_WORK_DIR="$H/torrent" PERSONA_HOST="${GVPN_E2E_HOST:-}" PERSONA_LINGER_S="$linger" nix develop --accept-flake-config -c bash -c \
+(cd "$src" && as_u env TORRENT_WORK_DIR="$H/torrent" PERSONA_HOST="${GVPN_E2E_HOST:-}" PERSONA_PIX_TIMEOUT_S="$pix_timeout" nix develop --accept-flake-config -c bash -c \
     '(cd e2e && npm ci --omit=dev --silent) && exec python3 -m personas run "$@"' _ "$PERSONA" "${args[@]}") || rc=$?
 
 log "report (exit $rc)"

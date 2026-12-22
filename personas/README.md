@@ -124,10 +124,13 @@ persona = "browser"
 count   = 3
 ```
 
-After its last action, a fleet client stays connected for `linger` (spec key,
-default `120s`), then disconnects, so the exit collects its last PIX deposits
-and their SURBs. `--linger` does the same for a local `personas run` (default
-0).
+An exit can collect a PIX deposit only after 414,208 packets of the session's
+chunk came back, about 600 MB of download. After its last action, a fleet client
+that has not received that many downloads until it has, at most `pix_timeout`
+(spec key, default `25m`, `0s` turns it off), then disconnects. The `pix_topup`
+event holds the packet count before and after. It is reported, not judged: `ok`
+means the exit can collect, not that the payout is on chain. `--pix-timeout`
+does the same for a local `personas run` (default 0).
 
 `geo_dispersion = N` (top level, or per group) spreads each group's clients
 evenly over N host locations (gitops `--geo-dispersion`, 0 to 50). With
@@ -147,7 +150,7 @@ times. The fleet report shows each client's host.
 
 `lifetime` (spec, e.g. `"1h"`): how long the VMs live, from placement. Default:
 the workflow's 2 h, longer when `duration` needs it. It must cover boot,
-`duration` and `linger`.
+`duration` and `pix_timeout`.
 
 Per group (or spec): `exit_policy`, `duration`; per spec: `blokli_url` and
 `client_version`: `stable` (default: the newest release from the download

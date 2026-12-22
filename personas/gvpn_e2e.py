@@ -138,6 +138,9 @@ def preflight(gvpn_e2e_run):
     return None if g.stdout.strip() else "gcloud has no active account, so the logs cannot be fetched: gcloud auth login"
 
 
+PIX_TIMEOUT = "25m"  # a whole 601 MB chunk at 3.2 Mbps
+
+
 def command(spec, g, gvpn_e2e_run, results):
     """The gvpn-e2e-run call of one group: every VM of the group runs the same persona with the same env."""
     net = spec["network"]
@@ -147,11 +150,11 @@ def command(spec, g, gvpn_e2e_run, results):
            "PERSONA_EXIT_POLICY": g.get("exit_policy", spec.get("exit_policy", "auto")),
            "TESTENV_REF": spec.get("testenv_ref", "main"),
            "PERSONA_CLIENT_BIN_URL": spec.get("client_bin_url", ""), "PERSONA_CLIENT_BIN_SHA256": spec.get("client_bin_sha256", ""),
-           "PERSONA_LINGER_S": int(seconds(spec["linger"])) if spec.get("linger") else ""}
+           "PERSONA_PIX_TIMEOUT_S": int(seconds(spec.get("pix_timeout") or PIX_TIMEOUT))}
     # gvpn-e2e-run splits --client-env on "," and "=": such a value would shift every field after it
     if bad := [k for k, v in env.items() if any(c in str(v) for c in ",= \t\n")]:
         raise ValueError(f"spec values for {', '.join(bad)} contain a comma, '=' or whitespace")
-    run_s = (int(seconds(duration)) + 1800 if duration else 10800) + int(seconds(spec.get("linger") or "120s"))  # duration is a hard cap; setup, report and slack on top
+    run_s = (int(seconds(duration)) + 1800 if duration else 10800) + int(seconds(spec.get("pix_timeout") or PIX_TIMEOUT))  # duration is a hard cap; setup, report and slack on top
     cmd = [gvpn_e2e_run, "--run", str(STEP), "--clients", str(g.get("count", 1)),
            "--client-env", ",".join(f"{k}={v}" for k, v in env.items() if v != ""),
            "--phase-timeout", str(run_s), "--timeout", str(run_s + 3600), "--results", str(results)]

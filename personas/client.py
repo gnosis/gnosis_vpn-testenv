@@ -28,6 +28,15 @@ def status():
     return d.get("data") if isinstance(d, dict) and d.get("type") == "status" else None
 
 
+def pix_packets():
+    """Return packets the main session got from the exit, each one PIX share; None when the client reports none."""
+    try:
+        stats = json.loads(ctl("-o", "json", "nerd-stats") or "")["data"]
+        return stats["conn"]["main_surb"]["consumed"]
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
 def version():
     return (ctl("--version") or "unknown").strip()
 
