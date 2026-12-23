@@ -131,7 +131,7 @@ fn draw(frame: &mut Frame, app: &mut App) {
     };
     let [head, sum, table, detail, foot] = Layout::vertical([
         Constraint::Length(4),
-        Constraint::Length(6),
+        Constraint::Length(7),
         Constraint::Min(5),
         details,
         Constraint::Length(1),
@@ -195,7 +195,7 @@ fn draw(frame: &mut Frame, app: &mut App) {
             }
         }))
     });
-    let mut widths = [22, 12, 12, 10, 26, 12, 8, 12, 6, 11, 0].map(Constraint::Length);
+    let mut widths = [22, 12, 12, 25, 26, 12, 8, 12, 6, 11, 0].map(Constraint::Length);
     widths[10] = Constraint::Fill(1);
     let header = Row::new(fleet::COLUMNS).style(Style::new().add_modifier(Modifier::BOLD));
     let t = Table::new(rows, widths)

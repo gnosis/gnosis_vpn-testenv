@@ -188,8 +188,9 @@ run under `fleet-runs/`. It shows the state
 · results 5/25`, then `Finished ...`) and a
 row per client that turns from the workflow's state into its verdict once its
 results are downloaded. The results are unpacked on the way. Each row has the
-site (the host's geo, else proxmox/gcp), exit, connects and the time to the first connect, actions, drops and Curvy
-deposits; Enter shows the client's events. `e` writes `<run>/fleet-tui.md`, and
+place (`Helsinki eu/fi-hel`; runs from before #71 only proxmox/gcp), exit,
+connects and the time to the first connect, actions, drops and Curvy deposits;
+Enter shows the client's events. `e` writes `<run>/fleet-tui.md`, and
 `just fleet-tui <run> --export
 out.md` does the same without the screen. Results
 only leave a VM when its run ends, so a client stays `Running` until then.

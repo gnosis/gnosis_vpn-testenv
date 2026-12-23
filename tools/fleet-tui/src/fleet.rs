@@ -189,9 +189,7 @@ pub fn newest_run(root: &Path) -> PathBuf {
         .flatten()
         .flatten()
         .map(|e| e.path());
-    let newest = runs
-        .filter(|p| p.is_dir() && name_of(p).starts_with("gvpn-e2e-2"))
-        .max();
+    let newest = runs.filter(|p| p.is_dir() && started_at(p).is_some()).max();
     newest.unwrap_or_else(|| root.to_path_buf())
 }
 
@@ -245,21 +243,22 @@ pub fn load(dir: &Path, cache: &mut Cache) -> Fleet {
         .as_ref()
         .and_then(|_| fs::metadata(&verdict_file).ok()?.modified().ok())
         .map(DateTime::<Utc>::from);
-    let started = NaiveDateTime::parse_from_str(
-        name_of(dir).trim_start_matches("gvpn-e2e-"),
-        "%Y%m%dT%H%M%SZ",
-    )
-    .ok()
-    .map(|t| t.and_utc());
     Fleet {
         dir: dir.to_path_buf(),
         spec,
         launches,
         clients,
         verdict,
-        started,
+        started: started_at(dir),
         ended,
     }
+}
+
+/// A run directory's time; None for a workflow directory inside one, whose random name can start with a digit too.
+fn started_at(dir: &Path) -> Option<DateTime<Utc>> {
+    let time = name_of(dir).strip_prefix("gvpn-e2e-")?;
+    let t = NaiveDateTime::parse_from_str(time, "%Y%m%dT%H%M%SZ").ok()?;
+    Some(t.and_utc())
 }
 
 fn launch(log: &Path, expected: Option<usize>) -> Launch {
@@ -373,7 +372,7 @@ fn read_vm(vm: &Path, id: &str) -> Result<Client> {
             .as_ref()
             .map(|v| v["seed"].to_string())
             .unwrap_or_default(),
-        site: site_of(vm, &summary),
+        site: site_of(vm, &summary, v.as_ref()),
         events,
         curvy,
         reconnects,
@@ -408,15 +407,36 @@ fn unpack_persona_files(run_out: &str, vm: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The host's geo from the runner's placement.json; without one, the backend its VM id shows (a Proxmox VMID is at most 999999999).
-fn site_of(vm: &Path, summary: &Path) -> String {
-    if let Some(p) = read_json(&vm.join("results/placement.json")) {
-        if let (Some(c), Some(r)) = (p["geo"]["continent"].as_str(), p["geo"]["region"].as_str()) {
-            return format!("{c}/{r}");
-        }
-        if let Some(h) = p["host"].as_str() {
-            return h.into();
-        }
+/// Where a gitops host (values-prod.yaml `proxmoxHosts`) is: its name, its geo, the city or state.
+const HOSTS: [(&str, &str, &str); 4] = [
+    ("proxmox-01", "eu/fi-hel", "Helsinki"),
+    ("gcp-hopr-prod", "eu/de-fra", "Frankfurt"),
+    ("gcp-us-east1", "us/us-east", "South Carolina"),
+    ("gcp-asia-southeast1", "asia/sg", "Singapore"),
+];
+
+/// The client's place, from its host's geo or name; a run older than `host` in verdict.json shows only the backend
+/// its VM id gives away (a Proxmox VMID is at most 999999999).
+fn site_of(vm: &Path, summary: &Path, verdict: Option<&Value>) -> String {
+    let placement = read_json(&vm.join("results/placement.json")).unwrap_or_default();
+    let geo = match (
+        placement["geo"]["continent"].as_str(),
+        placement["geo"]["region"].as_str(),
+    ) {
+        (Some(c), Some(r)) => Some(format!("{c}/{r}")),
+        _ => None,
+    };
+    let host = placement["host"]
+        .as_str()
+        .or_else(|| verdict.and_then(|v| v["host"].as_str()));
+    let known = HOSTS
+        .iter()
+        .find(|(name, g, _)| geo.as_deref().map_or(host == Some(*name), |geo| geo == *g));
+    if let Some((_, geo, place)) = known {
+        return format!("{place} {geo}");
+    }
+    if let Some(site) = geo.or(host.map(Into::into)) {
+        return site;
     }
     match read_json(summary).and_then(|s| s["vmid"].as_u64()) {
         Some(id) if id > 999_999_999 => "gcp".into(),
@@ -647,7 +667,8 @@ pub fn summary_lines(f: &Fleet) -> Vec<String> {
             .iter()
             .map(|(site, (n, first))| {
                 let p50 = secs(percentile(first, 0.5));
-                format!("{site} {n} ({} connected, 1st conn p50 {p50})", first.len())
+                let place = site.rsplit_once(' ').map_or(*site, |(place, _)| place);
+                format!("{place} {}/{n} connected, p50 {p50}", first.len())
             })
             .collect();
         lines.push(format!("sites: {}", per.join(" · ")));
@@ -912,14 +933,30 @@ mod tests {
         }
         let f = load(&d, &mut Cache::default());
         let sites: Vec<&str> = f.clients.iter().map(|c| c.site.as_str()).collect();
-        assert_eq!(sites, ["eu/fi-hel", "gcp", "proxmox"]);
-        assert!(row(&f.clients[0]).contains(&"eu/fi-hel".to_string()));
+        assert_eq!(sites, ["Helsinki eu/fi-hel", "gcp", "proxmox"]);
+        assert!(row(&f.clients[0]).contains(&"Helsinki eu/fi-hel".to_string()));
         let line = summary_lines(&f).join("\n");
-        assert!(
-            line.contains("eu/fi-hel 1 (1 connected, 1st conn p50 190s)"),
-            "{line}"
-        );
-        assert!(line.contains("gcp 1 (1 connected"), "{line}");
+        assert!(line.contains("Helsinki 1/1 connected, p50 190s"), "{line}");
+        assert!(line.contains("gcp 1/1 connected"), "{line}");
+    }
+
+    #[test]
+    fn a_workflow_directory_is_not_taken_for_a_run() {
+        let root = run_dir("newest");
+        let run = root.join("gvpn-e2e-20261223T014410Z");
+        fs::create_dir_all(run.join("gvpn-e2e-2q8jd")).unwrap();
+        assert_eq!(newest_run(&root), run);
+        assert_eq!(newest_run(&run), run);
+    }
+
+    #[test]
+    fn a_clients_site_comes_from_the_host_in_its_verdict() {
+        let none = Path::new("/nonexistent");
+        let site = |host: &str| site_of(none, none, Some(&serde_json::json!({ "host": host })));
+        assert_eq!(site("gcp-us-east1"), "South Carolina us/us-east");
+        assert_eq!(site("gcp-hopr-prod"), "Frankfurt eu/de-fra");
+        assert_eq!(site("new-host-1"), "new-host-1");
+        assert_eq!(site_of(none, none, None), "-");
     }
 
     #[test]
