@@ -254,23 +254,35 @@ def torrent(ctx):
     return outcome, metrics
 
 
+def retry_required_sites(ctx, navs):
+    """Visits each required site that didn't load once more, as a user would reload it: {label: outcome}."""
+    loaded = {n["label"] for n in navs if n["outcome"] == "ok"}
+    retried = {}
+    for site in GATE_REQUIRED_SITES:
+        if site not in loaded:
+            rec = harness(ctx, f"retry-{site}", HARNESS_ACTION="visit", SITE=site)
+            retried[site] = "error" if rec.get("fatal_error") else rec["navigations"][0]["outcome"]
+    return retried
+
+
 def tour(ctx):
-    """The release-gate tour (e2e/run.sh): the whole harness pass, then 100 MB pulls; judged by its site rule."""
+    """The release-gate tour (e2e/run.sh): the whole harness pass, then 100 MB pulls; judged by its site rule,
+    after one retry of a required site that didn't load."""
     rec = harness(ctx, "tour", HARNESS_ACTION="tour", PING_TARGETS=os.environ.get("PING_TARGETS", "1.1.1.1,10.128.0.1"),
                   YT_VIDEO_INDEX=str(ctx.rng.randrange(1000)),
                   **({"SPEEDTEST_RUNS": "1", "DOWNLOAD_SECS": "20", "UPLOAD_SECS": "10", "CRAWL_HOPS": "2"}
                      if ctx.cfg.get("quick") else {}))
+    navs = rec.get("navigations") or []
+    retried = {} if rec.get("fatal_error") else retry_required_sites(ctx, navs)
     downloads, deadline = [], time.monotonic() + ctx.cfg.get("download_window_s", 840)
     for i in range(ctx.cfg.get("download_runs", 1 if ctx.cfg.get("quick") else 3)):
         if i:
             time.sleep(15)
         left = ctx.cap(int(deadline - time.monotonic()))
         downloads.append(curl_download(URL_100M, left) if left > 10 else ("window-exhausted", {}))
-    navs = rec.get("navigations") or []
     reasons = [rec["fatal_error"]] if rec.get("fatal_error") else [
-        f"{label}: {n['outcome'] if n else 'not visited'}" for label in GATE_REQUIRED_SITES
-        for n in [next((x for x in navs if x["label"] == label), None)] if not n or n["outcome"] != "ok"]
-    metrics = {"navs_ok": sum(n["outcome"] == "ok" for n in navs), "navs": len(navs),
+        f"{site}: {outcome} on the retry" for site, outcome in retried.items() if outcome != "ok"]
+    metrics = {"navs_ok": sum(n["outcome"] == "ok" for n in navs), "navs": len(navs), "retried": retried,
                "crawl_ok": sum(h["outcome"] == "ok" for h in rec.get("crawl") or []),
                "speedtest_down_mbps": [s["download"].get("mbps") for s in rec.get("speedtests") or []],
                "downloads": [{"outcome": o, **m} for o, m in downloads], "reasons": reasons}

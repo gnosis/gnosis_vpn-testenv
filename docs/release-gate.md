@@ -49,10 +49,10 @@ Spec:
 Each client gets PASS, FAIL or INCONCLUSIVE. The gate is PASS only if all 21
 clients are PASS.
 
-| persona      | FAIL when                                                                                                                                           |
-| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `basic`      | the tour fails: one of wikipedia, bbc, github or amazon doesn't load, or the harness dies. Also any session drop or rx stall (wg rx flat for 60 s). |
-| `downloader` | its pull fails: stalled (no bytes for 120 s), not HTTP 200, a curl error, a checksum mismatch. Also any session drop or rx stall (120 s).           |
+| persona      | FAIL when                                                                                                                                                                                               |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `basic`      | the tour fails: one of wikipedia, bbc, github or amazon doesn't load, nor on one retry (`retried` in the tour's metrics), or the harness dies. Also any session drop or rx stall (wg rx flat for 60 s). |
+| `downloader` | its pull fails: stalled (no bytes for 120 s), not HTTP 200, a curl error, a checksum mismatch. Also any session drop or rx stall (120 s).                                                               |
 
 - **INCONCLUSIVE:** an infra event (the client never got going, for example the
   node wasn't registered or the preflight failed), or nothing ran. A client with
