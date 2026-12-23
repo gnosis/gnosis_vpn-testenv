@@ -440,6 +440,11 @@ wg-traffic *args:
 test-scripts:
     bats --print-output-on-failure scripts/tests e2e/tests
     python3 -m pytest -q personas/tests
+    cargo test -q --manifest-path tools/fleet-tui/Cargo.toml
+
+# watch a fleet run live (default: the newest under fleet-runs/); `just fleet-tui <run> --export out.md` writes the report
+fleet-tui *args:
+    cargo run -q --release --manifest-path tools/fleet-tui/Cargo.toml -- {{ args }}
 
 # run one persona against the client on this machine (see docs/personas-design.md), e.g. just persona browser --duration 45m
 persona *args:

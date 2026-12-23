@@ -182,6 +182,19 @@ of a group runs the same persona; the seed differs by host name.
 
 ### Watch, stop, debug
 
+`just fleet-tui` (in a second terminal, from the repo root) follows the newest
+run under `fleet-runs/`. It shows the state
+(`Running · launches 3/30 collected
+· results 5/25`, then `Finished ...`) and a
+row per client that turns from the workflow's state into its verdict once its
+results are downloaded. The results are unpacked on the way. Each row has the
+place (`Helsinki eu/fi-hel`; runs from before #71 only proxmox/gcp), exit,
+connects and the time to the first connect, actions, drops and Curvy deposits;
+Enter shows the client's events. `e` writes `<run>/fleet-tui.md`, and
+`just fleet-tui <run> --export
+out.md` does the same without the screen. Results
+only leave a VM when its run ends, so a client stays `Running` until then.
+
 ```sh
 kubectl -n gvpn-e2e-tests get workflows
 kubectl -n gvpn-e2e-tests patch workflow <name> --type merge -p '{"spec":{"shutdown":"Stop"}}'   # never Terminate
