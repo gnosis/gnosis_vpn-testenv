@@ -36,7 +36,9 @@ elif args == ["stop-client"]:
 elif args[:1] == ["start-client"]:
     state["mode"] = "running"
 elif args == ["nerd-stats"]:
-    print("{}")
+    state["packets"] = state.get("packets", 0) + int(os.environ.get("FAKE_CTL_PACKETS", "0"))
+    print(json.dumps({"type": "nerd_stats", "data": {"type": "connected",
+                                                     "conn": {"main_surb": {"consumed": state["packets"]}}}}))
 else:
     sys.exit(1)
 json.dump(state, open(state_file, "w"))
