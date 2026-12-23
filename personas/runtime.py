@@ -122,7 +122,7 @@ def verdict(events, fail):
     """PASS / FAIL / INCONCLUSIVE from the events, against the persona's fail thresholds."""
     fail = {**DEFAULT_FAIL, **fail}
     acts = [e for e in events if e["action"] not in ("session_drop", "session_recovered", "session_lost", "rx_stall",
-                                                     "disconnect", "browser_restart", "quickprobe")]
+                                                     "disconnect", "linger", "browser_restart", "quickprobe")]
     judged = [e for e in acts if e["outcome"] not in ("infra", "fallback", "cut")]
     failed = [e for e in judged if e["outcome"] != "ok"]
     counts = {"actions": len(judged), "failed": len(failed), "infra": sum(e["outcome"] == "infra" for e in acts),
@@ -236,7 +236,7 @@ def connect_auto(events, policy, cfg, end=math.inf):
     return None
 
 
-def run(name, cfg, *, duration, seed, exit_policy, out, network, cdp_port=9222):
+def run(name, cfg, *, duration, seed, exit_policy, out, network, linger=0, cdp_port=9222):
     out.mkdir(parents=True, exist_ok=True)
     rng = random.Random(seed)
     events = Events(out / "events.jsonl", client=socket.gethostname(), persona=name, network=network, seed=seed,
@@ -291,6 +291,12 @@ def run(name, cfg, *, duration, seed, exit_policy, out, network, cdp_port=9222):
                 if not sequence:
                     hour = datetime.now(timezone.utc).hour
                     time.sleep(max(0, min(span(rng, think(cfg, hour)), session_end - time.monotonic())))
+            final = sequence or time.monotonic() >= end - 1
+            if linger and final and not detector.lost:
+                # the exit needs the session up to collect the last PIX deposits and the SURBs that pay for them
+                detector.arm(None)
+                time.sleep(linger)
+                events.emit("linger", "ok", exit=ctx.exit, metrics={"secs": linger})
             detector.arm(None)
             ok = client.disconnect(cfg.get("disconnect_timeout_s", 60))
             events.emit("disconnect", "ok" if ok else "fail", exit=ctx.exit)
@@ -305,7 +311,7 @@ def run(name, cfg, *, duration, seed, exit_policy, out, network, cdp_port=9222):
             obscura.terminate()
     label, reasons, counts = verdict(report.read_events(out / "events.jsonl"), cfg.get("fail", {}))
     v = {"persona": name, "verdict": label, "reasons": reasons, "counts": counts, "seed": seed, "network": network,
-         "exit_policy": exit_policy, "duration_s": duration}
+         "exit_policy": exit_policy, "duration_s": duration, "host": os.environ.get("PERSONA_HOST") or None}
     (out / "verdict.json").write_text(json.dumps(v, indent=2) + "\n")
     report.write_persona(out, v)
     print(f"verdict {label} {'; '.join(reasons)} {counts}", flush=True)

@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import math
+import re
 import subprocess
 import tarfile
 import tempfile
@@ -45,6 +46,14 @@ def load_spec(path, personas):
         if lifetime is not None and (type(lifetime) is not str or not lifetime[:-1].isdigit() or lifetime[-1] not in "hm"
                                      or (duration and seconds(lifetime) <= seconds(duration))):
             raise ValueError(f"lifetime is whole hours or minutes (\"1h\", \"90m\") past the duration: {lifetime!r}")
+        if (sites := g.get("geo", spec.get("geo"))) is not None:
+            if (type(sites) is not dict or not sites or any(type(n) is not int or n < 1 for n in sites.values())
+                    or not all(re.fullmatch(r"[a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9-]*)?", k) for k in sites)):
+                raise ValueError(f"geo is <continent>[/<region>] = clients, e.g. {{ \"us/us-east\" = 2 }}: {sites!r}")
+            if sum(sites.values()) != g.get("count", 1):
+                raise ValueError(f"geo counts sum to {sum(sites.values())}, group {g['persona']} has {g.get('count', 1)} clients")
+            if g.get("geo_dispersion", spec.get("geo_dispersion")):
+                raise ValueError("geo and geo_dispersion >= 1 don't go together: geo places every client itself")
         geo = g.get("geo_dispersion", spec.get("geo_dispersion"))
         if geo is None:
             continue
@@ -155,7 +164,9 @@ def command(spec, g, gvpn_e2e_run, results):
         cmd += ["--client-version", spec["client_version"]]
     # the workflow splits the group's clients evenly over this many host locations (gitops #622)
     geo = g.get("geo_dispersion", spec.get("geo_dispersion"))
-    if geo is not None:
+    if sites := g.get("geo", spec.get("geo")):
+        cmd += ["--geo", ",".join(f"{k}={n}" for k, n in sites.items())]
+    elif geo is not None:
         cmd += ["--geo-dispersion", str(geo)]
     return cmd
 
@@ -207,11 +218,19 @@ def collect(results, spec):
 
 
 def launches(spec):
-    """(group index, group) per gvpn-e2e-run: one per group, or with `stagger` one per client (one per location with geo_dispersion)."""
+    """(group index, group) per gvpn-e2e-run: one per group, or with `stagger` one per client (one per location with
+    geo_dispersion, the smallest launch that keeps geo's proportions with geo)."""
     if not spec.get("stagger"):
         return list(enumerate(spec["group"]))
-    size = lambda g: max(1, g.get("geo_dispersion", spec.get("geo_dispersion")) or 1)
-    return [(i, {**g, "count": size(g)}) for i, g in enumerate(spec["group"]) for _ in range(g.get("count", 1) // size(g))]
+    out = []
+    for i, g in enumerate(spec["group"]):
+        if sites := g.get("geo", spec.get("geo")):
+            n = math.gcd(*sites.values())
+            out += [(i, {**g, "geo": {k: c // n for k, c in sites.items()}, "count": g.get("count", 1) // n})] * n
+        else:
+            size = max(1, g.get("geo_dispersion", spec.get("geo_dispersion")) or 1)
+            out += [(i, {**g, "count": size})] * (g.get("count", 1) // size)
+    return out
 
 
 def ref_pushed(ref):

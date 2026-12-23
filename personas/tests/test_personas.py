@@ -4,6 +4,7 @@ import random
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -213,6 +214,13 @@ def fake_client(tmp_path, monkeypatch):
     return ran
 
 
+def test_the_last_session_stays_connected_for_linger_before_it_disconnects(fake_client, tmp_path):
+    cfg = {"sequence": ["tour"], "settle_s": 0, "quickprobe_top": 0}
+    label = runtime.run("basic", cfg, duration=None, seed=1, exit_policy="auto", out=tmp_path / "o", network="t", linger=120)
+    events = [json.loads(line) for line in (tmp_path / "o" / "events.jsonl").read_text().splitlines()]
+    assert [e["action"] for e in events][-3:] == ["tour", "linger", "disconnect"] and label == "PASS"
+
+
 def test_a_sequence_persona_falls_back_when_auto_pick_does_not_connect(fake_client, tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_CTL_DEAD", "a")
     cfg = {"sequence": ["tour"], "settle_s": 0, "connect_timeout_s": 0, "dest_ready_timeout_s": 0, "quickprobe_top": 0,
@@ -304,7 +312,7 @@ def test_a_dead_browser_is_restarted_and_not_judged(fake_client, tmp_path, monke
     monkeypatch.setitem(actions.ACTIONS, "browse", lambda ctx: ("ok", {}))
     cfg = {"actions": {"browse": 1}, "think": ["0s", "0s"], "session": ["1h", "1h"], "settle_s": 0,
            "connect_timeout_s": 0, "dest_ready_timeout_s": 0, "quickprobe_top": 0}
-    label = runtime.run("browser", cfg, duration=0.3, seed=1, exit_policy="auto", out=tmp_path / "o", network="t")
+    label = runtime.run("browser", cfg, duration=1, seed=1, exit_policy="auto", out=tmp_path / "o", network="t")
     events = report.read_events(tmp_path / "o" / "events.jsonl")
     assert [e["action"] for e in events].count("browser_restart") == 1 and not started
     assert label == "PASS"
@@ -393,7 +401,7 @@ def test_collect_reads_each_vms_results_from_its_run_out(tmp_path):
         json.dumps({"phases": {"pre_run": {"exit": 100}, "run": {"exit": "skipped"}}}))
     rc = gvpn_e2e.collect(tmp_path, {"network": "t", "group": [{"persona": "browser", "count": 5}]})
     md = (tmp_path / "fleet-report.md").read_text()
-    assert rc == 3 and "gvpn-e2e-abc/vm-0 | browser | 3 | PASS" in md
+    assert rc == 3 and "gvpn-e2e-abc/vm-0 |  | browser | 3 | PASS" in md
     assert "rc pre_run=100" in md and "rc no VM results" in md and "unreadable results" in md and md.count("MISSING") == 4
     assert (tmp_path / "gvpn-e2e-abc" / "vm-0" / "events.jsonl").exists()
     assert (tmp_path / "gvpn-e2e-abc" / "vm-0" / "worker.log.gz").read_text() == "w"
@@ -545,6 +553,30 @@ def test_a_fleet_spreads_each_group_over_locations_and_refuses_a_spread_it_canno
         load('geo_dispersion = "2"\n[[group]]\npersona = "browser"\ncount = 4\n')
 
 
+def test_geo_places_every_client_and_a_staggered_launch_keeps_its_proportions(tmp_path):
+    from personas import gvpn_e2e
+
+    personas = runtime.load_personas(HERE.parent / "personas.toml")
+    spec = gvpn_e2e.load_spec(HERE.parent / "fleets" / "gvpn-e2e-browsers-50-geo.toml", personas)
+    runs = gvpn_e2e.launches(spec)
+    assert len(runs) == 10 and all(g["count"] == 5 for _, g in runs)
+    cmd = gvpn_e2e.command(spec, runs[0][1], "x", Path("r"))
+    assert cmd[cmd.index("--geo") + 1] == "eu/fi-hel=2,eu/de-fra=1,us/us-east=1,asia/sg=1" and "--geo-dispersion" not in cmd
+    one = {**spec, "stagger": None}
+    assert [g["count"] for _, g in gvpn_e2e.launches(one)] == [25, 25]
+
+    def load(text):
+        (tmp_path / "s.toml").write_text('network = "piz-palu-prod"\n' + text)
+        return gvpn_e2e.load_spec(tmp_path / "s.toml", personas)
+
+    with pytest.raises(ValueError, match="sum to 3"):
+        load('geo = { "us" = 3 }\n[[group]]\npersona = "browser"\ncount = 4\n')
+    with pytest.raises(ValueError, match="don't go together"):
+        load('geo_dispersion = 2\ngeo = { "us" = 2, "asia" = 2 }\n[[group]]\npersona = "browser"\ncount = 4\n')
+    with pytest.raises(ValueError, match="continent"):
+        load('geo = { "US East" = 4 }\n[[group]]\npersona = "browser"\ncount = 4\n')
+
+
 MASTER = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=6000000\nhi/p.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2000000\nmid/p.m3u8\n"
 MEDIA = "#EXTM3U\n" + "".join(f"#EXTINF:0.1,\ns{i}.ts\n" for i in range(3))
 
@@ -613,3 +645,27 @@ def test_an_infra_action_is_not_judged(fake_client, tmp_path, monkeypatch):
     label = runtime.run("chaos", cfg, duration=None, seed=1, exit_policy="auto", out=tmp_path / "o", network="t")
     events = report.read_events(tmp_path / "o" / "events.jsonl")
     assert [e["outcome"] for e in events if e["action"] == "netem"] == ["infra"] and label == "INCONCLUSIVE"
+
+
+@pytest.mark.parametrize("second_try, outcome, reasons", [("ok", "ok", []), ("timeout", "gate", ["bbc: timeout on the retry"])])
+def test_the_tour_retries_a_required_site_once_before_it_fails(monkeypatch, second_try, outcome, reasons):
+    visits = []
+
+    def harness(ctx, name, **env):
+        if env["HARNESS_ACTION"] == "visit":
+            visits.append(env["SITE"])
+            return {"navigations": [{"label": env["SITE"], "outcome": second_try}]}
+        return {"navigations": [{"label": s, "outcome": "timeout" if s in ("bbc", "reddit") else "ok"}
+                                for s in ("wikipedia", "bbc", "github", "amazon", "reddit")]}
+
+    monkeypatch.setattr(actions, "harness", harness)
+    ctx = SimpleNamespace(rng=random.Random(1), cfg={"download_runs": 0})
+    got, metrics = actions.tour(ctx)
+    assert visits == ["bbc"]  # reddit is not required
+    assert (got, metrics["reasons"], metrics["retried"]) == (outcome, reasons, {"bbc": second_try})
+
+
+def test_a_dead_harness_fails_the_tour_without_retries(monkeypatch):
+    monkeypatch.setattr(actions, "harness", lambda ctx, name, **env: {"fatal_error": "no browser"})
+    got, metrics = actions.tour(SimpleNamespace(rng=random.Random(1), cfg={"download_runs": 0}))
+    assert (got, metrics["reasons"], metrics["retried"]) == ("gate", ["no browser"], {})
