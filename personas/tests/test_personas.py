@@ -4,6 +4,7 @@ import random
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -644,3 +645,27 @@ def test_an_infra_action_is_not_judged(fake_client, tmp_path, monkeypatch):
     label = runtime.run("chaos", cfg, duration=None, seed=1, exit_policy="auto", out=tmp_path / "o", network="t")
     events = report.read_events(tmp_path / "o" / "events.jsonl")
     assert [e["outcome"] for e in events if e["action"] == "netem"] == ["infra"] and label == "INCONCLUSIVE"
+
+
+@pytest.mark.parametrize("second_try, outcome, reasons", [("ok", "ok", []), ("timeout", "gate", ["bbc: timeout on the retry"])])
+def test_the_tour_retries_a_required_site_once_before_it_fails(monkeypatch, second_try, outcome, reasons):
+    visits = []
+
+    def harness(ctx, name, **env):
+        if env["HARNESS_ACTION"] == "visit":
+            visits.append(env["SITE"])
+            return {"navigations": [{"label": env["SITE"], "outcome": second_try}]}
+        return {"navigations": [{"label": s, "outcome": "timeout" if s in ("bbc", "reddit") else "ok"}
+                                for s in ("wikipedia", "bbc", "github", "amazon", "reddit")]}
+
+    monkeypatch.setattr(actions, "harness", harness)
+    ctx = SimpleNamespace(rng=random.Random(1), cfg={"download_runs": 0})
+    got, metrics = actions.tour(ctx)
+    assert visits == ["bbc"]  # reddit is not required
+    assert (got, metrics["reasons"], metrics["retried"]) == (outcome, reasons, {"bbc": second_try})
+
+
+def test_a_dead_harness_fails_the_tour_without_retries(monkeypatch):
+    monkeypatch.setattr(actions, "harness", lambda ctx, name, **env: {"fatal_error": "no browser"})
+    got, metrics = actions.tour(SimpleNamespace(rng=random.Random(1), cfg={"download_runs": 0}))
+    assert (got, metrics["reasons"], metrics["retried"]) == ("gate", ["no browser"], {})
