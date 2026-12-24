@@ -1,0 +1,15 @@
+# The default virtual machine, with the metrics of its client forwarded to the collector
+apiVersion: hoprnet.org/v1alpha1
+kind: GnosisVPNTestEnvironment
+metadata:
+  name: vm-default-telemetry
+  labels:
+    {{- include "gvpn-e2e.labels" . | nindent 4 }}
+spec:
+  vm:
+    cpuCores: 2
+    memory: 4Gi
+  ingressPorts:
+    - { protocol: UDP, port: 51820 }
+  telemetry:
+    endpoint: {{ .Values.telemetryEndpoint }}

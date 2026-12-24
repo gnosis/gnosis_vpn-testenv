@@ -445,6 +445,19 @@ test-scripts:
 persona *args:
     python3 -m personas run {{ args }}
 
+# the test of the GnosisVPNTestCases (charts/gvpn-e2e), e.g. just run-e2e browser --duration 20m. The client refuses root, so the persona runs as its user
+[positional-arguments]
+run-e2e *args:
+    (cd e2e && npm ci --omit=dev --silent)
+    runuser -u "$GNOSISVPN_USER" -- env HOME="/home/$GNOSISVPN_USER" PATH="$PATH" TORRENT_WORK_DIR="/home/$GNOSISVPN_USER/torrent" python3 -m personas run --out "/home/$GNOSISVPN_USER/persona-out" "$@"
+
+# a shell in the guest of one client of the first GnosisVPNTestRun of a scenario (through the guest agent, the VMs have no SSH), e.g. just debug release-gate, just debug release-gate 1
+# or just debug release-gate 0 "journalctl -u gnosisvpn -n 50". The execution is its number in the run (0 is the first).
+# The guest is only up while its machine runs: set spec.keepRunning to OnFailure (or Always) in the run to keep it after a failed test
+[positional-arguments]
+debug scenario execution="0" *command:
+    scripts/gvpn-e2e/debug.sh "$@"
+
 # run a fleet spec on gvpn-e2e (personas/README.md), e.g. just fleet personas/fleets/gvpn-e2e-downloader-1.toml --dry-run
 fleet spec *args:
     python3 -m personas gvpn-e2e {{ spec }} {{ args }}

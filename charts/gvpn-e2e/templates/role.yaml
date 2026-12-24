@@ -1,0 +1,14 @@
+# What a person needs to run the e2e tests: create runs, and read what a run is made of and what it did
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: gvpn-e2e-runner
+  labels:
+    {{- include "gvpn-e2e.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [hoprnet.org]
+    resources: [gnosisvpntestruns]
+    verbs: [create, get, list, watch, delete]
+  - apiGroups: [hoprnet.org]
+    resources: [gnosisvpntestscenarios, gnosisvpntestcases, gnosisvpntestenvironments, gnosisvpnsuts, gnosisvpnclients]
+    verbs: [get, list, watch]

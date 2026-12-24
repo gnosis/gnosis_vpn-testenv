@@ -1,0 +1,14 @@
+# Every field of a GnosisVPNTestScenario: test cases, each in an environment and `count` times. It runs nothing: a GnosisVPNTestRun launches it.
+# Only testCases (with testCase and environment) is required
+apiVersion: hoprnet.org/v1alpha1
+kind: GnosisVPNTestScenario
+metadata:
+  name: full-example
+  namespace: gvpn-e2e
+spec:
+  sut: full-example                     # default GnosisVPNSUT; a run can name another. Default: none, the run must name one
+  ttlSecondsAfterFinished: 3600         # a finished run is deleted after this. Default: 3600
+  testCases:                            # 1-20 entries, at most 50 executions (VMs) in all
+    - testCase: full-example           # GnosisVPNTestCase, see testcase-full.yaml
+      environment: full-example       # GnosisVPNTestEnvironment, see environment-full.yaml
+      count: 1                          # executions, each on its own VM with its own identity. Default: 1

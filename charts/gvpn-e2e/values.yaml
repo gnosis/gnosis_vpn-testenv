@@ -1,0 +1,31 @@
+# What the chart creates, in the namespace of the release (see the README for how they relate):
+#   GnosisVPNTestEnvironment  templates/environment-*.yaml   the VM a test runs on
+#   GnosisVPNSUT              templates/sut-*.yaml           the client under test
+#   GnosisVPNTestCase         templates/testcase-*.yaml      a persona, run by `nix develop -c just run-e2e <persona> ...`
+#   GnosisVPNTestScenario     templates/scenario-*.yaml      test cases, each in an environment and `count` times
+
+# Seconds a finished GnosisVPNTestRun is kept before the operator deletes it
+ttlSecondsAfterFinished: 3600
+
+# The software under test. A GnosisVPNTestRun can replace its version and envVars
+sut:
+  # IdentityPool, in the namespace of the release, the identities are taken from. It sets the network of the clients
+  identityPoolName: piz-palu-prod
+  version: snapshot
+  envVars: {}          # e.g. RUST_LOG: debug
+
+# Where the test cases are. The first element of `command` is an executable of the repository (a path with a `/`) or a command of the guest
+testCase:
+  repository: https://github.com/gnosis/gnosis_vpn-testenv.git
+  ref: feat/gvpn-e2e-operator-scenarios      # set it to main once this branch is merged
+  command: [nix, develop, -c, just, run-e2e]
+
+# OTLP/HTTP collector of the environment that forwards the metrics of its clients
+telemetryEndpoint: http://opentelemetry-kube-stack-hoprnet-collector.opentelemetry.svc.cluster.local:4318
+
+# Who may run the tests (the Role gvpn-e2e-runner: create GnosisVPNTestRuns, read the rest). Empty binds nobody.
+# A Group works only if GKE has Google Groups for RBAC on, and then it is gke-security-groups@<domain>; otherwise list the users
+access:
+  subjects: []
+  # - {kind: User, name: someone@hoprnet.org}
+  # - {kind: Group, name: engineering@hoprnet.org}
