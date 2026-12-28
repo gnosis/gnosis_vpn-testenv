@@ -461,10 +461,10 @@ release-gate *args:
     [ -f "$out/fleet-report.md" ] && cat "$out/fleet-report.md"
     exit $rc
 
-# stress Curvy deposits on chain with no VPN client (curvy-stress/README.md); spends wxHOPR of the configured Safe.
+# stress Curvy deposits on chain with no VPN client (curvy-stress/README.md); spends wxHOPR of the shared gvpn-e2e Safe.
 # e.g. just curvy-stress run burst --payers 50, just curvy-stress run ramp, just curvy-stress drain
 curvy-stress *args:
-    nix develop .#curvy-stress -c cargo run --release --locked --manifest-path curvy-stress/Cargo.toml -- {{ args }}
+    ./scripts/curvy-stress.sh {{ args }}
 
 # the harness's offline tests
 test-curvy-stress:

@@ -44,7 +44,7 @@ struct Cli {
 
 #[derive(Args)]
 struct NodeArgs {
-    /// hoprd identity file; its chain key signs the shields. Not one of the gvpn-e2e IdentityPool.
+    /// hoprd identity file; its chain key signs the shields.
     #[arg(long, env = "CURVY_STRESS_IDENTITY")]
     identity: PathBuf,
     #[arg(long, env = "CURVY_STRESS_IDENTITY_PASSWORD", hide_env_values = true)]

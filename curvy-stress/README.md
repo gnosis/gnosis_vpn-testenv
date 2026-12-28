@@ -10,26 +10,26 @@ and final, withdraw it to the Safe with the payee's key.
 
 ## Setup
 
-| Variable                         | What                                                                               |
-| -------------------------------- | ---------------------------------------------------------------------------------- |
-| `CURVY_STRESS_IDENTITY`          | hoprd identity file. Its node must be in the Safe's module and hold some xDAI.     |
-| `CURVY_STRESS_IDENTITY_PASSWORD` | Its password                                                                       |
-| `CURVY_STRESS_SAFE`, `_MODULE`   | The Safe that pays and gets the money back, and its module                         |
-| `CURVY_STRESS_RELAYER_URL`       | No default, on purpose                                                             |
-| `CURVY_STRESS_STATE_DIR`         | The payers' Curvy identities and notes, for example `curvy-state/`                 |
-| `CURVY_STRESS_STATE_PASSWORD`    | Seals the state and derives the payees' keys. Use a strong one and never change it |
-| `CURVY_STRESS_BLOKLI_URL`        | Default: piz-palu-prod                                                             |
+`just curvy-stress` runs `scripts/curvy-stress.sh`. It takes one node of the
+gvpn-e2e IdentityPool from the sibling `gitops` checkout and decrypts its
+password with `sops`, so run it in the gitops dev shell. `IDENTITY_PASSWORD` in
+the environment skips `sops`.
 
-- **Do not use a node of the gvpn-e2e IdentityPool.** A fleet run could claim it
-  at the same time.
-- **Prefer a Safe that nothing else uses.** The net cost in the report is the
-  Safe's balance before minus after.
-- **Keep the state directory and its password.** They own whatever is still in
-  the pools.
+- **Not while a fleet run is on.** The run does not claim the identity, so a
+  fleet VM could use the same node. `CURVY_STRESS_NODE` picks another one
+  (default: 50).
+- **The Safe is shared.** The net cost in the report is its balance before minus
+  after, so it is wrong if another node used the Safe during the run.
+- **Keep `curvy-state/`.** It holds the payers' identities and the password that
+  seals them, and so it owns whatever is still in the pools. Never delete it
+  before `drain` reports 0.
+- `CURVY_STRESS_STATE_DIR` and `CURVY_STRESS_RELAYER_URL` override the defaults
+  (`curvy-state/`, `https://api.curvy.box`).
 
 ## Run
 
 ```bash
+just curvy-stress run burst --payers 1
 just curvy-stress run burst --payers 50
 just curvy-stress run ramp --payers 50 --step 5 --every 1m
 just curvy-stress run soak --payers 20 --rate 6 --duration 1h
