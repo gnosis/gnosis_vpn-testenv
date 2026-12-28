@@ -90,6 +90,11 @@
               ++ pkgs.lib.attrValues config.treefmt.build.programs;
           };
 
+          packages.curvy-stress-bundle = import ./nix/curvy-stress.nix {
+            inherit pkgs rust;
+            zkKeys = inputs.curvy-zk-artifacts.packages.${system}.curvy-zk-artifacts;
+          };
+
           # Apart from the default shell, which the script tests and the e2e runs enter without Rust.
           devShells.curvy-stress = pkgs.mkShell {
             packages = [

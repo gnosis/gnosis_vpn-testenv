@@ -1,10 +1,12 @@
-use std::{collections::BTreeMap, fmt::Write, time::Instant};
+use std::{collections::BTreeMap, fmt::Write, path::Path, time::Instant};
 
-use serde::Serialize;
+use anyhow::Context;
+use hopr_api::types::primitive::prelude::{HoprBalance, XDaiBalance};
+use serde::{Deserialize, Serialize};
 
 use crate::{payer::Deposit, proxy::Call};
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Row {
     pub payer: usize,
     /// Seconds from the start of the load to the moment the deposit was due.
@@ -26,6 +28,8 @@ pub struct Row {
     pub request_errors: BTreeMap<String, usize>,
     pub error_class: Option<String>,
     pub error: Option<String>,
+    /// Not read back: a merged report leaves them in the report of each machine.
+    #[serde(skip_deserializing)]
     pub calls: Vec<TimedCall>,
 }
 
@@ -137,7 +141,7 @@ pub fn peak_at_relayer(rows: &[Row]) -> usize {
         .unwrap_or(0) as usize
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Report {
     pub shape: String,
     pub started: String,
@@ -149,14 +153,81 @@ pub struct Report {
     pub shields_s: Vec<f64>,
     pub setup_errors: Vec<String>,
     pub drain_errors: Vec<String>,
-    /// Safe wxHOPR before minus after, as decimals. Wrong when others use the Safe during the run.
-    pub net_cost_wxhopr: Option<String>,
+    /// The zero of every `_at_s` and `due_s`.
+    pub load_started_unix_s: Option<f64>,
+    pub safe_before_wxhopr: String,
+    pub safe_after_wxhopr: Option<String>,
     pub gas_xdai: Option<String>,
     pub left_in_pools_wxhopr: Option<String>,
     pub rows: Vec<Row>,
 }
 
 impl Report {
+    pub fn read(path: &Path) -> anyhow::Result<Self> {
+        #[derive(Deserialize)]
+        struct File {
+            report: Report,
+        }
+        let bytes = std::fs::read(path).with_context(|| path.display().to_string())?;
+        Ok(serde_json::from_slice::<File>(&bytes).with_context(|| path.display().to_string())?.report)
+    }
+
+    /// One load that several machines put on Curvy together, on the clock of the first that started.
+    pub fn merge(reports: Vec<Self>, machines: usize) -> anyhow::Result<Self> {
+        let found = reports.len();
+        let origin = reports.iter().filter_map(|report| report.load_started_unix_s).min_by(f64::total_cmp);
+        let mut reports = reports.into_iter();
+        let mut merged = reports.next().context("no reports to merge")?;
+        let first = merged.clone();
+        (merged.payers, merged.scheduled) = (0, 0);
+        merged.load_started_unix_s = origin;
+        for list in [&mut merged.setup_errors, &mut merged.drain_errors] {
+            list.clear();
+        }
+        (merged.rows, merged.shields_s) = (Vec::new(), Vec::new());
+        // The machines share the Safe: it is fullest before the first shield and after the last withdrawal.
+        let (mut before, mut after) = (HoprBalance::zero(), None::<HoprBalance>);
+        let (mut gas, mut left) = (XDaiBalance::zero(), HoprBalance::zero());
+        for (machine, report) in std::iter::once(first).chain(reports).enumerate() {
+            let shift = report.load_started_unix_s.zip(origin).map_or(0.0, |(start, origin)| start - origin);
+            merged.rows.extend(report.rows.into_iter().map(|row| Row {
+                payer: row.payer + merged.payers,
+                due_s: row.due_s + shift,
+                submitted_at_s: row.submitted_at_s.map(|at| at + shift),
+                aggregated_at_s: row.aggregated_at_s.map(|at| at + shift),
+                ..row
+            }));
+            merged.payers += report.payers;
+            merged.scheduled += report.scheduled;
+            merged.shields_s.extend(report.shields_s);
+            merged.setup_errors.extend(report.setup_errors.iter().map(|error| format!("machine {machine}: {error}")));
+            merged.drain_errors.extend(report.drain_errors.iter().map(|error| format!("machine {machine}: {error}")));
+            before = before.max(report.safe_before_wxhopr.parse()?);
+            if let Some(safe) = report.safe_after_wxhopr {
+                after = after.max(Some(safe.parse()?));
+            }
+            if let Some(amount) = report.gas_xdai {
+                gas += amount.parse::<XDaiBalance>()?;
+            }
+            if let Some(amount) = report.left_in_pools_wxhopr {
+                left += amount.parse::<HoprBalance>()?;
+            }
+        }
+        if found < machines {
+            merged.setup_errors.push(format!("{} of {machines} machines returned no report", machines - found));
+        }
+        merged.safe_before_wxhopr = before.to_string();
+        merged.safe_after_wxhopr = after.map(|after| after.to_string());
+        (merged.gas_xdai, merged.left_in_pools_wxhopr) = (Some(gas.to_string()), Some(left.to_string()));
+        Ok(merged)
+    }
+
+    fn net_cost(&self) -> Option<String> {
+        let before = self.safe_before_wxhopr.parse::<HoprBalance>().ok()?;
+        let after = self.safe_after_wxhopr.as_ref()?.parse::<HoprBalance>().ok()?;
+        Some(if after > before { format!("-{}", after - before) } else { (before - after).to_string() })
+    }
+
     pub fn verdict(&self) -> (&'static str, Vec<String>) {
         let mut reasons = Vec::new();
         let failed = self.rows.iter().filter(|row| row.error.is_some()).count();
@@ -196,6 +267,7 @@ impl Report {
             "verdict": verdict,
             "reasons": reasons,
             "peak_at_relayer": peak_at_relayer(&self.rows),
+            "net_cost_wxhopr": self.net_cost(),
             "phases": self.phases().into_iter().collect::<BTreeMap<_, _>>(),
             "report": self,
         })
@@ -239,7 +311,7 @@ impl Report {
             self.deposit_wxhopr,
             peak_at_relayer(&self.rows),
             spread.max(0.0),
-            self.net_cost_wxhopr.clone().unwrap_or_else(unknown),
+            self.net_cost().unwrap_or_else(unknown),
             self.gas_xdai.clone().unwrap_or_else(unknown),
             self.left_in_pools_wxhopr.clone().unwrap_or_else(unknown),
         );
@@ -334,7 +406,9 @@ mod tests {
             shields_s: vec![],
             setup_errors: vec![],
             drain_errors: vec![],
-            net_cost_wxhopr: None,
+            load_started_unix_s: Some(1000.0),
+            safe_before_wxhopr: "10 wxHOPR".into(),
+            safe_after_wxhopr: None,
             gas_xdai: None,
             left_in_pools_wxhopr: None,
             rows,
@@ -361,6 +435,32 @@ mod tests {
         assert_eq!(report(vec![]).verdict().0, "INCONCLUSIVE");
         let slow = Report { relay_p95_limit_s: 11.0, ..report(vec![row(start, None, Some(200))]) };
         assert_eq!(slow.verdict().0, "FAIL");
+    }
+
+    #[test]
+    fn machines_merge_on_one_clock_and_one_safe() {
+        let start = Instant::now();
+        let machine = |started: f64, before: &str, after: &str| Report {
+            load_started_unix_s: Some(started),
+            safe_before_wxhopr: before.into(),
+            safe_after_wxhopr: Some(after.into()),
+            gas_xdai: Some("0.1 xDai".into()),
+            ..report(vec![row(start, None, Some(200))])
+        };
+        // Through JSON, as the machines hand them over.
+        let path = std::env::temp_dir().join(format!("curvy-stress-merge-{}.json", std::process::id()));
+        std::fs::write(&path, machine(1005.0, "9 wxHOPR", "9.5 wxHOPR").json().to_string()).unwrap();
+        let late = Report::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let reports = vec![late, machine(1000.0, "10 wxHOPR", "9.25 wxHOPR")];
+
+        let merged = Report::merge(reports.clone(), 2).unwrap();
+        assert_eq!(merged.verdict().0, "PASS");
+        assert_eq!((merged.payers, merged.scheduled, peak_at_relayer(&merged.rows)), (2, 2, 2));
+        assert_eq!(merged.rows.iter().map(|row| (row.payer, row.due_s)).collect::<Vec<_>>(), [(0, 5.0), (1, 0.0)]);
+        assert_eq!(merged.net_cost().as_deref(), Some("0.5 wxHOPR"));
+        assert_eq!(merged.gas_xdai.as_deref(), Some("0.2 xDai"));
+        assert_eq!(Report::merge(reports, 3).unwrap().verdict().0, "INCONCLUSIVE");
     }
 
     #[test]

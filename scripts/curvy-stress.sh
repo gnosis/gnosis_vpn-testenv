@@ -24,10 +24,15 @@ CURVY_STRESS_IDENTITY="$(mktemp)"
 trap 'rm -f "${CURVY_STRESS_IDENTITY}"' EXIT
 field identityFile | base64 -d >"${CURVY_STRESS_IDENTITY}"
 
-# Made once and kept with the state: the two together own whatever is still in the pools.
-password="${CURVY_STRESS_STATE_DIR}/password"
-[ -s "${password}" ] || head -c 32 /dev/urandom | base64 >"${password}"
-CURVY_STRESS_STATE_PASSWORD="$(cat "${password}")"
+if [ -s "${CURVY_STRESS_STATE_DIR}/salt" ]; then
+    # State of a remote run: the password is derived as in scripts/gvpn-e2e/curvy-pre.sh.
+    CURVY_STRESS_STATE_PASSWORD="$(printf '%s:%s' "${CURVY_STRESS_IDENTITY_PASSWORD}" "$(cat "${CURVY_STRESS_STATE_DIR}/salt")" | sha256sum | cut -d' ' -f1)"
+else
+    # Made once and kept with the state: the two together own whatever is still in the pools.
+    password="${CURVY_STRESS_STATE_DIR}/password"
+    [ -s "${password}" ] || head -c 32 /dev/urandom | base64 >"${password}"
+    CURVY_STRESS_STATE_PASSWORD="$(cat "${password}")"
+fi
 export CURVY_STRESS_SAFE CURVY_STRESS_MODULE CURVY_STRESS_IDENTITY CURVY_STRESS_IDENTITY_PASSWORD CURVY_STRESS_STATE_PASSWORD
 
 cd "${ROOT}"

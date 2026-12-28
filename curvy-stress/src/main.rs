@@ -36,8 +36,6 @@ use tokio::sync::{Mutex, mpsc};
 
 #[derive(Parser)]
 struct Cli {
-    #[command(flatten)]
-    node: NodeArgs,
     #[command(subcommand)]
     command: Command,
 }
@@ -74,7 +72,16 @@ enum Command {
     /// Shield, put load on Curvy, withdraw everything, write the report.
     Run(Box<RunArgs>),
     /// Withdraw what earlier runs left in the pools of the state directory.
-    Drain,
+    Drain(NodeArgs),
+    /// One report from the `report.json` files of machines that ran the same load together.
+    Merge {
+        /// How many machines there were: a missing report makes the run inconclusive.
+        #[arg(long)]
+        machines: usize,
+        #[arg(long)]
+        out: PathBuf,
+        reports: Vec<PathBuf>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -89,6 +96,8 @@ enum Shape {
 
 #[derive(Args)]
 struct RunArgs {
+    #[command(flatten)]
+    node: NodeArgs,
     shape: Shape,
     #[arg(long, default_value_t = 50)]
     payers: usize,
@@ -111,6 +120,9 @@ struct RunArgs {
     /// Wait after shielding, for Curvy to commit the funding notes. Too short, and the burst spreads out.
     #[arg(long, default_value = "2m")]
     settle: humantime::Duration,
+    /// Hold the load until this moment (RFC 3339), so that several machines start together.
+    #[arg(long, env = "CURVY_STRESS_START_AT")]
+    start_at: Option<humantime::Timestamp>,
     #[arg(long, default_value_t = 30.0)]
     relay_p95_limit: f64,
     /// Leave the float in the pools for the next run.
@@ -151,11 +163,14 @@ async fn main() -> ExitCode {
 }
 
 async fn execute(cli: Cli) -> anyhow::Result<ExitCode> {
-    std::fs::create_dir_all(&cli.node.state_dir)?;
-    let setup = connect(&cli.node).await?;
     match cli.command {
-        Command::Run(args) => run(&setup, &args).await,
-        Command::Drain => {
+        Command::Run(args) => run(&connect(&args.node).await?, &args).await,
+        Command::Merge { machines, out, reports } => {
+            let reports = reports.iter().map(|path| Report::read(path)).collect::<anyhow::Result<Vec<_>>>()?;
+            finish(&Report::merge(reports, machines)?, &out)
+        }
+        Command::Drain(node) => {
+            let setup = connect(&node).await?;
             let (mut payers, mut index) = (Vec::new(), 0);
             while state_file(&setup.state_dir, index).exists() {
                 payers.push(Payer::open(&setup, index).await?);
@@ -170,6 +185,7 @@ async fn execute(cli: Cli) -> anyhow::Result<ExitCode> {
 }
 
 async fn connect(args: &NodeArgs) -> anyhow::Result<Setup> {
+    std::fs::create_dir_all(&args.state_dir)?;
     let path = args.identity.to_str().context("the identity path is not UTF-8")?;
     let (keys, _) = HoprKeys::read_eth_keystore(path, &args.identity_password)
         .map_err(|error| anyhow::anyhow!("reading the identity {path}: {error}"))?;
@@ -207,6 +223,9 @@ async fn run(setup: &Setup, args: &RunArgs) -> anyhow::Result<ExitCode> {
     ensure!(args.payers > 0, "a run needs payers");
     let due = schedule(args);
     ensure!(!due.is_empty(), "nothing to do: a ramp needs payers >= step");
+    if let Some(start_at) = args.start_at {
+        ensure!(until(*start_at) > *args.settle, "--start-at {start_at} leaves no time to shield and settle");
+    }
     // One more than the payer's share, which pays for withdrawing the rest.
     let per_payer = due.len().div_ceil(args.payers) + 1;
     let float = (args.amount + args.fee_allowance) * per_payer as u64;
@@ -238,13 +257,14 @@ async fn run(setup: &Setup, args: &RunArgs) -> anyhow::Result<ExitCode> {
         shields_s: Vec::new(),
         setup_errors: Vec::new(),
         drain_errors: Vec::new(),
-        net_cost_wxhopr: None,
+        load_started_unix_s: None,
+        safe_before_wxhopr: safe_before.to_string(),
+        safe_after_wxhopr: None,
         gas_xdai: None,
         left_in_pools_wxhopr: None,
         rows: Vec::new(),
     };
     let out = args.out.join(format!("{}-{}", report.started.replace(':', ""), report.shape));
-    std::fs::create_dir_all(&out)?;
 
     let shields = join_all(payers.iter().map(|payer| async move {
         let started = Instant::now();
@@ -268,11 +288,13 @@ async fn run(setup: &Setup, args: &RunArgs) -> anyhow::Result<ExitCode> {
     let interrupted = tokio::signal::ctrl_c();
     tokio::pin!(interrupted);
     let settle = if report.shields_s.is_empty() { Duration::ZERO } else { *args.settle };
+    let settle = settle.max(args.start_at.map_or(Duration::ZERO, |start_at| until(*start_at)));
     let stopped = tokio::select! {
         _ = tokio::time::sleep(settle) => false,
         _ = &mut interrupted => true,
     };
     if !stopped {
+        report.load_started_unix_s = Some(SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?.as_secs_f64());
         let stop = Arc::new(AtomicBool::new(false));
         let load = load(idle, &due, args, stop.clone());
         tokio::pin!(load);
@@ -306,15 +328,17 @@ async fn run(setup: &Setup, args: &RunArgs) -> anyhow::Result<ExitCode> {
         report.drain_errors = errors;
     }
     let (safe_after, gas_after) = balances(setup).await?;
-    let spent = if safe_after > safe_before {
-        format!("-{}", safe_after - safe_before)
-    } else {
-        (safe_before - safe_after).to_string()
-    };
-    report.net_cost_wxhopr = Some(spent);
+    report.safe_after_wxhopr = Some(safe_after.to_string());
     report.gas_xdai = Some((gas_before - gas_after).to_string());
-    write_report(&report, &out)?;
+    finish(&report, &out)
+}
 
+fn until(moment: SystemTime) -> Duration {
+    moment.duration_since(SystemTime::now()).unwrap_or_default()
+}
+
+fn finish(report: &Report, out: &std::path::Path) -> anyhow::Result<ExitCode> {
+    write_report(report, out)?;
     let (verdict, reasons) = report.verdict();
     println!("{verdict} {}\n{}", reasons.join("; "), out.join("report.md").display());
     Ok(match verdict {
@@ -384,6 +408,7 @@ async fn drain(payers: &mut [Payer]) -> (HoprBalance, Vec<String>) {
 }
 
 fn write_report(report: &Report, out: &std::path::Path) -> anyhow::Result<()> {
+    std::fs::create_dir_all(out)?;
     std::fs::write(out.join("report.json"), serde_json::to_vec_pretty(&report.json())?)?;
     Ok(std::fs::write(out.join("report.md"), report.markdown())?)
 }
@@ -399,7 +424,12 @@ mod tests {
     }
 
     fn due_secs(args: &str) -> Vec<u64> {
-        let load = Load::try_parse_from(format!("test {args}").split(' ')).unwrap_or_else(|error| panic!("{error}"));
+        let zero = Address::default();
+        let node = format!(
+            "--identity i --identity-password p --safe {zero} --module {zero} --relayer-url r --state-dir s --state-password p"
+        );
+        let load =
+            Load::try_parse_from(format!("test {node} {args}").split(' ')).unwrap_or_else(|error| panic!("{error}"));
         schedule(&load.args).iter().map(Duration::as_secs).collect()
     }
 

@@ -8,7 +8,41 @@ and final, withdraw it to the Safe with the payee's key.
 > The production relayer (`https://api.curvy.box`) is shared. Agree a window and
 > limits with Curvy before you stress it.
 
-## Setup
+## Run in VMs of the gvpn-e2e workflow
+
+```bash
+just curvy-stress-remote 1 burst --payers 1      # 1 VM, 1 deposit
+just curvy-stress-remote 10 burst --payers 5     # 10 VMs, 50 deposits at once
+CURVY_STRESS_HOURS=3 just curvy-stress-remote 4 soak --payers 5 --rate 2 --duration 1h
+CURVY_STRESS_DRY_RUN=1 just curvy-stress-remote 1 burst --payers 1   # builds, prints the call, starts nothing
+```
+
+Needs the setup of a persona fleet (`personas/README.md`) and `gh` with write
+access here. Each VM claims an identity of the pool, so no fleet run can get the
+same one. Nothing in gitops changes: the harness replaces the client install,
+the test and the log collection of a normal `gvpn-e2e-run`.
+
+- **All options are per VM**: payers, `--rate`, `--step`, `--max-shield`. A ramp
+  stops at the first failure only in the VM that saw it.
+- At most 10 payers per VM: each keeps about 190 MB of proving keys loaded, and
+  a VM has 4 GB. At most 30 VMs, the limit of one claim. The release gate holds
+  21 of the 50 identities from 01:00 UTC.
+- Several VMs start the load at one moment, `CURVY_STRESS_START_IN` seconds
+  after the launch (default 1200). A VM that is late refuses to start if too
+  little time is left to settle, and the run is then INCONCLUSIVE.
+- `CURVY_STRESS_HOURS` (default 2) is the life of the VMs. The load is cut 40
+  min before that, so that the VM can still withdraw. The start delay counts.
+- The first run of a version uploads the harness and Curvy's proving keys (about
+  190 MB) to a public prerelease `curvy-stress-<sha>` of this repo.
+- `curvy-runs/remote-<time>/report.md` is the merged report,
+  `<workflow>/vm-<i>/` holds the report and the log (`results/run.err`) of each.
+- If a VM could not withdraw everything, its sealed state comes back with the
+  results, and the launcher prints the `drain` command for it.
+- **Do not stop the workflow while deposits run.** The VMs are deleted with
+  their state, and what is in the pools is lost: about 0.03 wxHOPR per payer in
+  a burst with the default amounts.
+
+## Setup on your machine
 
 `just curvy-stress` runs `scripts/curvy-stress.sh`. It takes one node of the
 gvpn-e2e IdentityPool from the sibling `gitops` checkout and decrypts its
@@ -26,7 +60,7 @@ the environment skips `sops`.
 - `CURVY_STRESS_STATE_DIR` and `CURVY_STRESS_RELAYER_URL` override the defaults
   (`curvy-state/`, `https://api.curvy.box`).
 
-## Run
+## Run on your machine
 
 ```bash
 just curvy-stress run burst --payers 1

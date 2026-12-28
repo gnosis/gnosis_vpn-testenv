@@ -463,8 +463,15 @@ release-gate *args:
 
 # stress Curvy deposits on chain with no VPN client (curvy-stress/README.md); spends wxHOPR of the shared gvpn-e2e Safe.
 # e.g. just curvy-stress run burst --payers 50, just curvy-stress run ramp, just curvy-stress drain
+[positional-arguments]
 curvy-stress *args:
-    ./scripts/curvy-stress.sh {{ args }}
+    @./scripts/curvy-stress.sh "$@"
+
+# the same in VMs of the gvpn-e2e workflow, with claimed identities; --payers is per VM (curvy-stress/README.md).
+# e.g. just curvy-stress-remote 1 burst --payers 1, just curvy-stress-remote 10 burst --payers 5
+[positional-arguments]
+curvy-stress-remote vms *args:
+    @./scripts/curvy-stress-remote.sh "$@"
 
 # the harness's offline tests
 test-curvy-stress:
