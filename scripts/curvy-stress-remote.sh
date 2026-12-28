@@ -69,6 +69,9 @@ fi
 
 "${command[@]}" || echo "gvpn-e2e-run exit $?: reading what the VMs left" >&2
 
+# After a clean drain only dust is left, less than the fee to withdraw it.
+drained() { jq -e '.phases.post_run.exit == 0' "$1results/summary.json" >/dev/null; }
+
 reports=()
 for vm in "${results}"/*/vm-*/; do
     out="${vm}results/post_run.out"
@@ -76,7 +79,7 @@ for vm in "${results}"/*/vm-*/; do
     for part in RUNS STATE; do
         grep -q "^==CURVY-${part}-END==" "${out}" || continue
         sed -n "/^==CURVY-${part}-BEGIN==/,/^==CURVY-${part}-END==/{/^==/d;p}" "${out}" | base64 -d | tar xz -C "${vm}"
-        [ "${part}" = RUNS ] || echo "funds are left, get them with: CURVY_STRESS_NODE=50 CURVY_STRESS_STATE_DIR='${ROOT}/${vm}state' just curvy-stress drain" >&2
+        [ "${part}" = RUNS ] || drained "${vm}" || echo "funds are left, get them with: CURVY_STRESS_NODE=50 CURVY_STRESS_STATE_DIR='${ROOT}/${vm}state' just curvy-stress drain" >&2
     done
     for report in "${vm}"runs/*/report.json; do
         [ ! -f "${report}" ] || reports+=("${report}")

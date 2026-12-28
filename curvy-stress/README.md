@@ -36,8 +36,9 @@ the test and the log collection of a normal `gvpn-e2e-run`.
   190 MB) to a public prerelease `curvy-stress-<sha>` of this repo.
 - `curvy-runs/remote-<time>/report.md` is the merged report,
   `<workflow>/vm-<i>/` holds the report and the log (`results/run.err`) of each.
-- If a VM could not withdraw everything, its sealed state comes back with the
-  results, and the launcher prints the `drain` command for it.
+- A little dust stays in each pool, less than the fee to withdraw it. If the
+  withdrawal itself failed, the launcher prints the `drain` command for the
+  sealed state that came back with the results.
 - **Do not stop the workflow while deposits run.** The VMs are deleted with
   their state, and what is in the pools is lost: about 0.03 wxHOPR per payer in
   a burst with the default amounts.
