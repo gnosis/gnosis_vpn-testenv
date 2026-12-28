@@ -76,7 +76,7 @@ for vm in "${results}"/*/vm-*/; do
     for part in RUNS STATE; do
         grep -q "^==CURVY-${part}-END==" "${out}" || continue
         sed -n "/^==CURVY-${part}-BEGIN==/,/^==CURVY-${part}-END==/{/^==/d;p}" "${out}" | base64 -d | tar xz -C "${vm}"
-        [ "${part}" = RUNS ] || echo "funds are left, get them with: CURVY_STRESS_STATE_DIR='${ROOT}/${vm}state' just curvy-stress drain" >&2
+        [ "${part}" = RUNS ] || echo "funds are left, get them with: CURVY_STRESS_NODE=50 CURVY_STRESS_STATE_DIR='${ROOT}/${vm}state' just curvy-stress drain" >&2
     done
     for report in "${vm}"runs/*/report.json; do
         [ ! -f "${report}" ] || reports+=("${report}")

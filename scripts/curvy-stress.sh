@@ -1,22 +1,31 @@
 #!/usr/bin/env bash
-# Runs curvy-stress as one node of the gvpn-e2e IdentityPool (gitops), on its shared Safe.
+# Runs curvy-stress as an identity of products-ci, or with CURVY_STRESS_NODE as a node of the gvpn-e2e pool (gitops).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-POOL="${GITOPS_DIR:-${ROOT}/../gitops}/argocd/apps/gvpn-e2e-tests"
-NODE="piz-palu-prod-node-${CURVY_STRESS_NODE:-50}"
+if [ -n "${CURVY_STRESS_NODE:-}" ]; then
+    NODE="piz-palu-prod-node-${CURVY_STRESS_NODE}"
+    DIR="${GITOPS_DIR:-${ROOT}/../gitops}/argocd/apps/gvpn-e2e-tests"
+    IDENTITIES="${DIR}/values-prod.yaml"
+    PASSWORD_KEY='["identityPools"]["piz-palu-prod"]["identityPassword"]'
+else
+    NODE="${CURVY_STRESS_IDENTITY_NAME:-emil}"
+    DIR="${PRODUCTS_CI_DIR:-${ROOT}/../products-ci}/identities"
+    IDENTITIES="${DIR}/piz-palu-prod.yaml"
+    PASSWORD_KEY='["piz-palu"]["prod"]["identityPassword"]'
+fi
 export CURVY_STRESS_STATE_DIR="${CURVY_STRESS_STATE_DIR:-${ROOT}/curvy-state}"
 export CURVY_STRESS_RELAYER_URL="${CURVY_STRESS_RELAYER_URL:-https://api.curvy.box}"
 
-field() { awk -v node="${NODE}:" -v key="$1:" '$1 ~ /^piz-palu-prod-node-/ { on = $1 == node } on && $1 == key { gsub(/"/, "", $2); print $2 }' "${POOL}/values-prod.yaml"; }
+field() { awk -v node="${NODE}:" -v key="$1:" 'NF == 1 { on = $1 == node } on && $1 == key { gsub(/"/, "", $2); print $2 }' "${IDENTITIES}"; }
 
 CURVY_STRESS_SAFE="$(field safeAddress)"
 CURVY_STRESS_MODULE="$(field moduleAddress)"
 [ -n "${CURVY_STRESS_SAFE}" ] || {
-    echo "Error: ${NODE} is not in ${POOL}/values-prod.yaml" >&2
+    echo "Error: ${NODE} is not in ${IDENTITIES}" >&2
     exit 2
 }
-CURVY_STRESS_IDENTITY_PASSWORD="${IDENTITY_PASSWORD:-$(sops -d --extract '["identityPools"]["piz-palu-prod"]["identityPassword"]' "${POOL}/secrets.sops.yaml")}"
+CURVY_STRESS_IDENTITY_PASSWORD="${IDENTITY_PASSWORD:-$(sops -d --extract "${PASSWORD_KEY}" "${DIR}/secrets.sops.yaml")}"
 
 umask 077
 mkdir -p "${CURVY_STRESS_STATE_DIR}"

@@ -44,14 +44,14 @@ the test and the log collection of a normal `gvpn-e2e-run`.
 
 ## Setup on your machine
 
-`just curvy-stress` runs `scripts/curvy-stress.sh`. It takes one node of the
-gvpn-e2e IdentityPool from the sibling `gitops` checkout and decrypts its
-password with `sops`, so run it in the gitops dev shell. `IDENTITY_PASSWORD` in
-the environment skips `sops`.
+`just curvy-stress` runs `scripts/curvy-stress.sh` as the identity `emil` of the
+sibling `products-ci` checkout (`identities/piz-palu-prod.yaml`) and decrypts
+its password with `sops`. `IDENTITY_PASSWORD` in the environment skips `sops`.
 
-- **Not while a fleet run is on.** The run does not claim the identity, so a
-  fleet VM could use the same node. `CURVY_STRESS_NODE` picks another one
-  (default: 50).
+- `CURVY_STRESS_IDENTITY_NAME` picks another identity of that file.
+- `CURVY_STRESS_NODE=<n>` takes node `n` of the gvpn-e2e pool in `gitops`
+  instead. Not while a fleet run is on: nothing claims the node.
+- The node needs xDAI for gas. The wxHOPR comes from the Safe.
 - **The Safe is shared.** The net cost in the report is its balance before minus
   after, so it is wrong if another node used the Safe during the run.
 - **Keep `curvy-state/`.** It holds the payers' identities and the password that
