@@ -5,7 +5,13 @@
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
     flake-parts.url = "github:hercules-ci/flake-parts";
     treefmt-nix.url = "github:numtide/treefmt-nix";
+    # curvy-stress: hopr-strategy needs a newer Rust than nixpkgs has
+    rust-overlay.url = "github:oxalica/rust-overlay";
+    # Curvy proving keys. The ref hoprd uses: later tags fail to evaluate, same keys.
+    curvy-zk-artifacts.url = "github:0xCurvy/rs-sdk/v0.2.0";
 
+    rust-overlay.inputs.nixpkgs.follows = "nixpkgs";
+    curvy-zk-artifacts.inputs.nixpkgs.follows = "nixpkgs";
     flake-parts.inputs.nixpkgs-lib.follows = "nixpkgs";
     treefmt-nix.inputs.nixpkgs.follows = "nixpkgs";
   };
@@ -20,7 +26,17 @@
         "aarch64-darwin"
       ];
       perSystem =
-        { config, pkgs, ... }:
+        {
+          config,
+          pkgs,
+          system,
+          ...
+        }:
+        let
+          rust =
+            (inputs.rust-overlay.lib.mkRustBin { } pkgs).fromRustupToolchainFile
+              ./curvy-stress/rust-toolchain.toml;
+        in
         {
           treefmt = {
             projectRootFile = "justfile";
@@ -72,6 +88,17 @@
                 config.treefmt.build.wrapper
               ]
               ++ pkgs.lib.attrValues config.treefmt.build.programs;
+          };
+
+          # Apart from the default shell, which the script tests and the e2e runs enter without Rust.
+          devShells.curvy-stress = pkgs.mkShell {
+            packages = [
+              rust
+              pkgs.just
+              pkgs.cmake
+              pkgs.pkg-config
+            ];
+            CURVY_ZK_KEYS_DIR = "${inputs.curvy-zk-artifacts.packages.${system}.curvy-zk-artifacts}";
           };
 
           formatter = config.treefmt.build.wrapper;

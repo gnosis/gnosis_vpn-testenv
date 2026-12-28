@@ -461,6 +461,15 @@ release-gate *args:
     [ -f "$out/fleet-report.md" ] && cat "$out/fleet-report.md"
     exit $rc
 
+# stress Curvy deposits on chain with no VPN client (curvy-stress/README.md); spends wxHOPR of the configured Safe.
+# e.g. just curvy-stress run burst --payers 50, just curvy-stress run ramp, just curvy-stress drain
+curvy-stress *args:
+    nix develop .#curvy-stress -c cargo run --release --locked --manifest-path curvy-stress/Cargo.toml -- {{ args }}
+
+# the harness's offline tests
+test-curvy-stress:
+    nix develop .#curvy-stress -c cargo test --locked --manifest-path curvy-stress/Cargo.toml
+
 # ─── Metrics ─────────────────────────────────────────────────────────────────
 
 # Start otelcol (OTLP HTTP on 127.0.0.1:4318) and VictoriaMetrics (PromQL UI on :8428)
