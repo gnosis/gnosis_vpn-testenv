@@ -1,4 +1,4 @@
-# Launch my scenario: kubectl create -f charts/gvpn-e2e/examples/emil/testrun.yaml
+# Launch my scenario (generateName: create it, do not apply it): kubectl create -f charts/gvpn-e2e/examples/emil/run/testrun.yaml
 apiVersion: hoprnet.org/v1alpha1
 kind: GnosisVPNTestRun
 metadata:
