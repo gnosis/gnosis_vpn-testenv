@@ -1,5 +1,5 @@
-# The release gate: the quick profile on 2 clients, the basic tour on 1, browsing on 2 and downloading on 1, 6 VMs at the same time with an identity each
-# (the run lasts as long as the longest, the downloader)
+# The release gate of docs/release-gate.md: 1 downloader (a 1.37 GB image, so the client pays PIX deposits mid-transfer) and 20 basic users, 21 VMs with an identity each.
+# The operator starts them all at once: the launches every 30 s and the 2 host locations of personas/fleets/gvpn-e2e-release-gate.toml are not supported here yet
 apiVersion: hoprnet.org/v1alpha1
 kind: GnosisVPNTestScenario
 metadata:
@@ -10,15 +10,9 @@ spec:
   sut: piz-palu
   ttlSecondsAfterFinished: {{ .Values.ttlSecondsAfterFinished }}
   testCases:
-    - testCase: basic-quick
-      environment: vm-default
-      count: 2
-    - testCase: basic
-      environment: vm-default
-      count: 1
-    - testCase: browser
-      environment: vm-default
-      count: 2
     - testCase: downloader
       environment: vm-default
       count: 1
+    - testCase: basic
+      environment: vm-default
+      count: 20
