@@ -214,11 +214,24 @@ def fake_client(tmp_path, monkeypatch):
     return ran
 
 
-def test_the_last_session_stays_connected_for_linger_before_it_disconnects(fake_client, tmp_path):
+@pytest.mark.parametrize("per_read, timeout, outcome, packets", [
+    (500_000, 60, "ok", 1_000_000),   # the persona's own traffic was enough: no download
+    (150_000, 60, "ok", 450_000),
+    (1, 0.5, "short", None),
+])
+def test_the_last_session_downloads_until_the_exit_can_collect(fake_client, tmp_path, monkeypatch, per_read, timeout, outcome, packets):
+    monkeypatch.setenv("FAKE_CTL_PACKETS", str(per_read))
+    monkeypatch.setattr(actions, "PIX_TOPUP_URL", "file:///dev/null")
     cfg = {"sequence": ["tour"], "settle_s": 0, "quickprobe_top": 0}
-    label = runtime.run("basic", cfg, duration=None, seed=1, exit_policy="auto", out=tmp_path / "o", network="t", linger=120)
+    label = runtime.run("basic", cfg, duration=None, seed=1, exit_policy="auto", out=tmp_path / "o", network="t", pix_timeout=timeout)
     events = [json.loads(line) for line in (tmp_path / "o" / "events.jsonl").read_text().splitlines()]
-    assert [e["action"] for e in events][-3:] == ["tour", "linger", "disconnect"] and label == "PASS"
+    assert [e["action"] for e in events][-3:] == ["tour", "pix_topup", "disconnect"] and label == "PASS"
+    assert events[-2]["detail"] == outcome and packets in (None, events[-2]["metrics"]["packets"])
+
+
+def test_pix_topup_stops_when_the_session_is_gone(fake_client, monkeypatch):
+    monkeypatch.setattr(actions, "PIX_TOPUP_URL", "file:///dev/null")
+    assert actions.pix_topup("a", 60)[0] == "dropped"
 
 
 def test_a_sequence_persona_falls_back_when_auto_pick_does_not_connect(fake_client, tmp_path, monkeypatch):
@@ -497,16 +510,16 @@ def test_a_fleet_with_an_unpushed_testenv_ref_stops_before_any_launch(tmp_path, 
     assert gvpn_e2e.ref_pushed("main")
 
 
-def test_a_fleet_keeps_the_client_up_after_the_persona_so_the_exits_settle():
+def test_a_fleet_gives_the_client_time_to_finish_a_pix_chunk():
     from personas import gvpn_e2e
 
-    spec = {"network": "piz-palu-prod", "duration": "10m", "linger": "90s"}
+    spec = {"network": "piz-palu-prod", "duration": "10m", "pix_timeout": "90s"}
     cmd = gvpn_e2e.command(spec, {"persona": "browser", "count": 2}, "x", Path("r"))
     env = cmd[cmd.index("--client-env") + 1]
-    assert "PERSONA_LINGER_S=90" in env.split(",")
+    assert "PERSONA_PIX_TIMEOUT_S=90" in env.split(",")
     assert cmd[cmd.index("--phase-timeout") + 1] == str(600 + 1800 + 90)
-    default = gvpn_e2e.command({**spec, "linger": ""}, {"persona": "browser"}, "x", Path("r"))
-    assert "PERSONA_LINGER" not in default[default.index("--client-env") + 1]  # persona-run.sh then waits 120 s
+    default = gvpn_e2e.command({**spec, "pix_timeout": ""}, {"persona": "browser"}, "x", Path("r"))
+    assert "PERSONA_PIX_TIMEOUT_S=1500" in default[default.index("--client-env") + 1].split(",")
 
 
 def test_a_fleet_leaves_its_spec_with_the_clients_per_launch(tmp_path, monkeypatch):

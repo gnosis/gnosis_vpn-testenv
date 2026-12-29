@@ -80,7 +80,7 @@ Persona details and failure modes for every action:
   in and the gke-prod credentials fetched (`--internal-ip`), as in gitops
   `docs/dynamic-vms/gvpn-e2e-guide.md`.
 
-Then, from this repo in that shell, inside `tmux` (it takes about 45 min):
+Then, from this repo in that shell, inside `tmux` (it takes 45 to 70 min):
 `just release-gate`. Before launching anything it checks the gitops script,
 kubectl access and the gcloud account; if one fails it exits 2 and says which.
 
@@ -92,10 +92,11 @@ If the logs didn't come back, rebuild the report from the fetched ones with
 
 ## Time and cost
 
-- **Launch to verdict:** about 45 min, set by the last `basic` launch: 5 min of
-  launches, VM boot 3 to 7 min, the 30 min tour cap, then 2 min of linger and
-  the logs. The downloader alone took 25 min. An estimate, to be replaced by the
-  first measured gate run.
+- **Launch to verdict:** 45 to 70 min, set by the last `basic` launch: 5 min of
+  launches, VM boot 3 to 7 min, the 30 min tour cap, then up to 25 min of
+  download until the exit can collect its PIX deposit, and the logs. The
+  downloader alone took 25 min. An estimate, to be replaced by the first
+  measured gate run.
 - **Identities:** 21 of the 50 in the pool. Another fleet started during the
   gate can make claims fail, so don't run two at once.
 - **Cost:** about half the `basic` clients run on paid GCE VMs for about 45 min.
