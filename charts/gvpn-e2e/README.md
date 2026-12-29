@@ -26,8 +26,8 @@ A scenario runs nothing by itself. To run one, create a `GnosisVPNTestRun`.
 
 ```sh
 kubectl create -f charts/gvpn-e2e/examples/testrun-release-gate.yaml
-kubectl get gvpntestrun -w                                       # phase and verdict
-kubectl get gvpntestrun <run> -o jsonpath='{.status.executions}' | jq
+kubectl -n gvpn-e2e get gvpntestrun -w                           # phase and verdict
+kubectl -n gvpn-e2e get gvpntestrun <run> -o jsonpath='{.status.executions}' | jq
 ```
 
 To try your own test case, copy [`examples/emil`](examples/emil) to
@@ -61,7 +61,7 @@ To keep a machine up, set `keepRunning` in the run (`OnFailure`, `Always`;
 default `Never`), then:
 
 ```sh
-just debug release-gate                 # shell in execution 0 of the scenario's first run
+just debug release-gate                 # shell in execution 0 of the scenario's latest run
 just debug release-gate 2 "journalctl -u gnosisvpn -n 50"
 ```
 
@@ -73,3 +73,10 @@ For a serial console instead, use `virtctl console -n gvpn-e2e <run>-0`. The
 The chart creates the Role `gvpn-e2e-runner`: create and delete
 `GnosisVPNTestRun`s, and read the other resources. `access.subjects` in
 `values.yaml` binds it to users or groups; empty binds nobody.
+
+The Role is only for the resources of `hoprnet.org`. Reading pods and their logs
+(`kubectl logs`, `just testrun`), `kubectl exec` (`just debug`) and reading
+Secrets come from the Cloud IAM roles of `engineering@hoprnet.org`
+(`terraform/01_project/iam.tf` in hoprnet/gitops), not from this chart.
+`virtctl console` also needs `get` on `virtualmachineinstances/console` of
+`subresources.kubevirt.io`, which nothing grants by default: use `just debug`.

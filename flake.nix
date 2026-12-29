@@ -86,6 +86,8 @@
                 # `just debug` and `virtctl console` (see charts/gvpn-e2e): kubevirt provides virtctl
                 kubectl
                 kubevirt
+                kubernetes-helm
+                yq-go
                 config.treefmt.build.wrapper
               ]
               ++ pkgs.lib.attrValues config.treefmt.build.programs;

@@ -109,3 +109,10 @@ setup() {
     grep -q "line 2" "$out/virt-launcher-e2e-fake-abc-0-x1.log"
     ! pgrep -f "fakes/kubectl -n gvpn-e2e logs -f"
 }
+
+@test "debug opens the latest run of the scenario, not the oldest" {
+    FAKE_OLD_RUN=1 run "$debug" smoke 1
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"e2e-fake-abc-1"* ]]
+    [[ "$output" != *"e2e-fake-old"* ]]
+}

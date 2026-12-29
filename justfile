@@ -448,10 +448,10 @@ persona *args:
 # the test of the GnosisVPNTestCases (charts/gvpn-e2e), e.g. just run-e2e browser --duration 20m. The client refuses root, so the persona runs as its user
 [positional-arguments]
 run-e2e *args:
-    (cd e2e && npm ci --omit=dev --silent)
+    (cd e2e && npm ci --omit=dev --silent) || exit 3  # the machine could not prepare the test: INCONCLUSIVE, not a FAIL of the client
     runuser -u "$GNOSISVPN_USER" -- env HOME="/home/$GNOSISVPN_USER" PATH="$PATH" TORRENT_WORK_DIR="/home/$GNOSISVPN_USER/torrent" python3 -m personas run --out "/home/$GNOSISVPN_USER/persona-out" "$@"
 
-# a shell in the guest of one client of the first GnosisVPNTestRun of a scenario (through the guest agent, the VMs have no SSH), e.g. just debug release-gate, just debug release-gate 1
+# a shell in the guest of one client of the latest GnosisVPNTestRun of a scenario (through the guest agent, the VMs have no SSH), e.g. just debug release-gate, just debug release-gate 1
 # or just debug release-gate 0 "journalctl -u gnosisvpn -n 50". The execution is its number in the run (0 is the first).
 # The guest is only up while its machine runs: set spec.keepRunning to OnFailure (or Always) in the run to keep it after a failed test
 [positional-arguments]

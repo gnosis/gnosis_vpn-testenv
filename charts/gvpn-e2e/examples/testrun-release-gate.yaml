@@ -8,6 +8,4 @@ metadata:
   namespace: gvpn-e2e
 spec:
   scenarioName: release-gate
-  sut:
-    version: 1.5.1+commit.a7b7984
   keepRunning: Never

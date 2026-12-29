@@ -3,7 +3,7 @@
 #
 #   scripts/gvpn-e2e/debug.sh <scenario> [execution] [command...]
 #
-# The run is the first (oldest) GnosisVPNTestRun of the scenario, and the client is its execution number `execution` (0 is the first, the default). Without a command it reads commands from the
+# The run is the latest GnosisVPNTestRun of the scenario, and the client is its execution number `execution` (0 is the first, the default). Without a command it reads commands from the
 # terminal, runs each one as root in the guest and prints its output; `exit` or ctrl-d ends it. With a command it runs it and exits.
 #
 # The guest is only reachable while its machine runs. A finished test powers it off, so debug a failure with a run that keeps it up:
@@ -19,7 +19,7 @@ set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
 # ─── Global variables ────────────────────────────────────────────────────────
-scenario=""  # scenario whose first run is debugged
+scenario=""  # scenario whose latest run is debugged
 execution="" # number of the client in the run
 run=""       # name of the GnosisVPNTestRun
 client=""    # <run>-<execution>
@@ -35,10 +35,10 @@ shift $(($# < 2 ? $# : 2)) # what is left is the command
 
 # ─── Private functions ───────────────────────────────────────────────────────
 
-# The first (oldest) run of the scenario, and the client of the execution in it
+# The latest run of the scenario, and the client of the execution in it
 find_client() {
     run=$(kc get gnosisvpntestruns -o json |
-        jq -r --arg scenario "$scenario" '[.items[] | select(.spec.scenarioName == $scenario)] | sort_by(.metadata.creationTimestamp) | first | .metadata.name // empty')
+        jq -r --arg scenario "$scenario" '[.items[] | select(.spec.scenarioName == $scenario)] | sort_by(.metadata.creationTimestamp) | last | .metadata.name // empty')
     [ -n "$run" ] || die "No GnosisVPNTestRun of the scenario '$scenario' in the namespace $namespace"
     client="${run}-${execution}"
     domain="${namespace}_${client}"
