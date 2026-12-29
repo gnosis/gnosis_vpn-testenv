@@ -1,3 +1,5 @@
+# Apply the other *-full.yaml files of this folder first: this run launches the scenario full-example, which the chart does not install
+#   kubectl apply -f charts/gvpn-e2e/examples/full
 # Every field of a GnosisVPNTestRun: one launch of a scenario. The spec is immutable: create a new run to change it.
 # Only scenarioName is required. The test cases and their environments are the scenario's
 apiVersion: hoprnet.org/v1alpha1

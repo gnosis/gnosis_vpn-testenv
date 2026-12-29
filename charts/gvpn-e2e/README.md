@@ -18,7 +18,7 @@ One file per resource in [`templates/`](templates), named `<kind>-<name>.yaml`:
 | `GnosisVPNTestScenario`    | `scenario-<name>.yaml`    | choose which test cases run, `count` times each, in which environment |
 
 Shared defaults are in [`values.yaml`](values.yaml). Every field of every kind,
-with its default, is in [`examples/*-full.yaml`](examples).
+with its default, is in [`examples/full`](examples/full).
 
 A scenario runs nothing by itself. To run one, create a `GnosisVPNTestRun`.
 
@@ -29,6 +29,12 @@ kubectl create -f charts/gvpn-e2e/examples/testrun-release-gate.yaml
 kubectl get gvpntestrun -w                                       # phase and verdict
 kubectl get gvpntestrun <run> -o jsonpath='{.status.executions}' | jq
 ```
+
+To try your own test case, copy [`examples/emil`](examples/emil) to
+`examples/<you>`, rename the objects (they are shared in the namespace) and
+`kubectl apply -f charts/gvpn-e2e/examples/<you>`, then create a run of your
+scenario. The Role `gvpn-e2e-runner` lets you create, change and delete
+scenarios and test cases, and only read environments and SUTs.
 
 A run sets only what changes from its scenario: usually the client version, or,
 while you develop a test, the test case `ref` (`spec.testCases: [{name, ref}]`),

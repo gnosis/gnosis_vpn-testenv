@@ -1,0 +1,9 @@
+# Launch my scenario: kubectl create -f charts/gvpn-e2e/examples/emil/testrun.yaml
+apiVersion: hoprnet.org/v1alpha1
+kind: GnosisVPNTestRun
+metadata:
+  generateName: e2e-emil-
+  namespace: gvpn-e2e
+spec:
+  scenarioName: emil
+  keepRunning: OnFailure

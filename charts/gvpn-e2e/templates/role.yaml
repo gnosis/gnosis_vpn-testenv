@@ -1,4 +1,4 @@
-# What a person needs to run the e2e tests: create runs, and read what a run is made of and what it did
+# What a person needs to run the e2e tests: create runs and their own scenarios and test cases, and read the rest
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -10,5 +10,8 @@ rules:
     resources: [gnosisvpntestruns]
     verbs: [create, get, list, watch, delete]
   - apiGroups: [hoprnet.org]
-    resources: [gnosisvpntestscenarios, gnosisvpntestcases, gnosisvpntestenvironments, gnosisvpnsuts, gnosisvpnclients]
+    resources: [gnosisvpntestscenarios, gnosisvpntestcases]
+    verbs: [create, get, list, watch, update, patch, delete]
+  - apiGroups: [hoprnet.org]
+    resources: [gnosisvpntestenvironments, gnosisvpnsuts, gnosisvpnclients]
     verbs: [get, list, watch]
