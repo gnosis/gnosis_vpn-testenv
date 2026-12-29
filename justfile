@@ -458,6 +458,17 @@ run-e2e *args:
 debug scenario execution="0" *command:
     scripts/gvpn-e2e/debug.sh "$@"
 
+# create the GnosisVPNTestRun of a file, stream the console of its machines while it runs and write the logs of its pods, one file per pod, to logs/<run>/ (scripts/gvpn-e2e/testrun.sh); exit 0 if the run succeeded
+# e.g. just testrun, just testrun charts/gvpn-e2e/examples/testrun-release-gate.yaml, just testrun charts/gvpn-e2e/examples/emil/run/testrun.yaml my-logs. Needs kubectl on the staging cluster
+[positional-arguments]
+testrun file="charts/gvpn-e2e/examples/emil/run/testrun.yaml" folder="":
+    scripts/gvpn-e2e/testrun.sh "$@"
+
+# the logs of a run that already exists (the pods stay until the run is deleted), one file per pod, in logs/<run>/, e.g. just run-logs e2e-emil-j4qdg
+[positional-arguments]
+run-logs run folder="":
+    scripts/gvpn-e2e/logs.sh "$@"
+
 # run a fleet spec on gvpn-e2e (personas/README.md), e.g. just fleet personas/fleets/gvpn-e2e-downloader-1.toml --dry-run
 fleet spec *args:
     python3 -m personas gvpn-e2e {{ spec }} {{ args }}

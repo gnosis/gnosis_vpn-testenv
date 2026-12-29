@@ -9,6 +9,7 @@ result*
 
 # logs
 *.log
+logs/
 
 # e2e harness: node deps and run outputs
 e2e/node_modules/

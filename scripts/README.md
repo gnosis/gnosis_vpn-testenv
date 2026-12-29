@@ -52,6 +52,15 @@ sections - printable straight to PDF from a browser.
 Samples a WireGuard interface's byte counters on an interval and logs per-window
 totals to CSV. `./wg-traffic.sh --help` for options.
 
+## `gvpn-e2e/`
+
+Tooling for the `GnosisVPNTestRun`s of [`charts/gvpn-e2e`](../charts/gvpn-e2e/):
+`testrun.sh` (create a run, wait, collect), `logs.sh` (one file per pod) and
+`debug.sh` (a shell in a guest), behind `just testrun`, `just run-logs` and
+`just debug`. All three source `common.sh`, so `GVPN_E2E_NAMESPACE` and
+`GVPN_E2E_CONTEXT` work the same in each. `persona-run.sh` runs inside a test
+VM, calls no `kubectl` and stays self-contained.
+
 ## `testenv/`
 
 The `justfile`'s orchestration logic, one file per domain (`cluster.sh`,

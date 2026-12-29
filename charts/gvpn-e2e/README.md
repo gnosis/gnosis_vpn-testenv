@@ -36,6 +36,14 @@ To try your own test case, copy [`examples/emil`](examples/emil) to
 scenario. The Role `gvpn-e2e-runner` lets you create, change and delete
 scenarios and test cases, and only read environments and SUTs.
 
+`just testrun [file] [folder]` does the three steps in one: it creates the run
+of a file (default `examples/emil/run/testrun.yaml`), waits until it ends and
+writes the logs, one file per pod, to `logs/<run>/`. The console of each machine
+is streamed while the run goes, with a timestamp on every line, so the kubelet's
+log rotation cannot cut a long test. `just run-logs <run>` writes the logs of a
+run that already exists (its pods stay until the run is deleted), from one
+snapshot that rotation may have cut.
+
 A run sets only what changes from its scenario: usually the client version, or,
 while you develop a test, the test case `ref` (`spec.testCases: [{name, ref}]`),
 so nothing is copied.
