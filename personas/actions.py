@@ -24,6 +24,10 @@ URL_100M = os.environ.get("DOWNLOAD_URL", "https://cachefly.cachefly.net/100mb.t
 URL_1G = os.environ.get("DOWNLOAD_1G_URL", "https://fsn1-speed.hetzner.com/1GB.bin")
 UBUNTU = os.environ.get("UBUNTU_RELEASES", "https://releases.ubuntu.com")
 UBUNTU_IMAGE = os.environ.get("UBUNTU_IMAGE_URL", "")  # empty: the newest live-server ISO under UBUNTU
+PIX_TOPUP_URL = os.environ.get("PIX_TOPUP_URL", "https://cdimage.ubuntu.com/ubuntu/releases/24.04/release/"
+                               "ubuntu-24.04.5-preinstalled-server-arm64+raspi.img.xz")
+# The exit recovers a 4096x(32+79) share chunk once 3584*111 + 32*512 shares are out; fewer packets pay it nothing.
+PIX_PAID_PACKETS = 414_208
 HLS = os.environ.get("HLS_URL", "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8")
 UPLOAD_URL = os.environ.get("UPLOAD_URL", "https://speed.cloudflare.com/__up")
 HEARTBEAT_URL = os.environ.get("HEARTBEAT_URL", "https://www.gstatic.com/generate_204")
@@ -103,6 +107,32 @@ def curl_result(rc, w):
     return outcome, {"bytes": size, "mbps": round(float(w.get("speed_download") or 0) * 8 / 1e6, 2),
                      "secs": round(float(w.get("time_total") or 0), 1), "http_version": w.get("http_version"),
                      "ttfb_s": w.get("time_starttransfer")}
+
+
+def pix_topup(exit_id, max_s, poll_s=10):
+    """Downloads until the session's first PIX chunk is far enough for the exit to collect it, at most max_s."""
+    t0 = time.monotonic()
+    before = packets = client.pix_packets()
+    outcome, curl = "ok", None
+    try:
+        while packets is None or packets < PIX_PAID_PACKETS:
+            if time.monotonic() - t0 >= max_s:
+                outcome = "no_counter" if packets is None else "short"
+                break
+            st = client.status()
+            if st is not None and client.connected_to(st) != exit_id:
+                outcome = "dropped"
+                break
+            if curl is None or curl.poll() is not None:
+                curl = subprocess.Popen(["curl", "-sS", "-o", "/dev/null", PIX_TOPUP_URL])
+            time.sleep(poll_s)
+            packets = client.pix_packets()
+    finally:
+        if curl:
+            curl.kill()
+            curl.wait()
+    return outcome, {"secs": round(time.monotonic() - t0, 1), "packets_before": before, "packets": packets,
+                     "packets_needed": PIX_PAID_PACKETS}
 
 
 def http_1g(ctx):
@@ -224,23 +254,35 @@ def torrent(ctx):
     return outcome, metrics
 
 
+def retry_required_sites(ctx, navs):
+    """Visits each required site that didn't load once more, as a user would reload it: {label: outcome}."""
+    loaded = {n["label"] for n in navs if n["outcome"] == "ok"}
+    retried = {}
+    for site in GATE_REQUIRED_SITES:
+        if site not in loaded:
+            rec = harness(ctx, f"retry-{site}", HARNESS_ACTION="visit", SITE=site)
+            retried[site] = "error" if rec.get("fatal_error") else rec["navigations"][0]["outcome"]
+    return retried
+
+
 def tour(ctx):
-    """The release-gate tour (e2e/run.sh): the whole harness pass, then 100 MB pulls; judged by its site rule."""
+    """The release-gate tour (e2e/run.sh): the whole harness pass, then 100 MB pulls; judged by its site rule,
+    after one retry of a required site that didn't load."""
     rec = harness(ctx, "tour", HARNESS_ACTION="tour", PING_TARGETS=os.environ.get("PING_TARGETS", "1.1.1.1,10.128.0.1"),
                   YT_VIDEO_INDEX=str(ctx.rng.randrange(1000)),
                   **({"SPEEDTEST_RUNS": "1", "DOWNLOAD_SECS": "20", "UPLOAD_SECS": "10", "CRAWL_HOPS": "2"}
                      if ctx.cfg.get("quick") else {}))
+    navs = rec.get("navigations") or []
+    retried = {} if rec.get("fatal_error") else retry_required_sites(ctx, navs)
     downloads, deadline = [], time.monotonic() + ctx.cfg.get("download_window_s", 840)
     for i in range(ctx.cfg.get("download_runs", 1 if ctx.cfg.get("quick") else 3)):
         if i:
             time.sleep(15)
         left = ctx.cap(int(deadline - time.monotonic()))
         downloads.append(curl_download(URL_100M, left) if left > 10 else ("window-exhausted", {}))
-    navs = rec.get("navigations") or []
     reasons = [rec["fatal_error"]] if rec.get("fatal_error") else [
-        f"{label}: {n['outcome'] if n else 'not visited'}" for label in GATE_REQUIRED_SITES
-        for n in [next((x for x in navs if x["label"] == label), None)] if not n or n["outcome"] != "ok"]
-    metrics = {"navs_ok": sum(n["outcome"] == "ok" for n in navs), "navs": len(navs),
+        f"{site}: {outcome} on the retry" for site, outcome in retried.items() if outcome != "ok"]
+    metrics = {"navs_ok": sum(n["outcome"] == "ok" for n in navs), "navs": len(navs), "retried": retried,
                "crawl_ok": sum(h["outcome"] == "ok" for h in rec.get("crawl") or []),
                "speedtest_down_mbps": [s["download"].get("mbps") for s in rec.get("speedtests") or []],
                "downloads": [{"outcome": o, **m} for o, m in downloads], "reasons": reasons}

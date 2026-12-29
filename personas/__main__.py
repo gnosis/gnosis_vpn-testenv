@@ -29,7 +29,8 @@ def main():
     r.add_argument("--exit-policy", default="auto", help="auto (the app's pick), spread:<i> (rank i, round-robin) or an exit id")
     r.add_argument("--out", type=Path)
     r.add_argument("--network", default=os.environ.get("GVPN_NETWORK", ""))
-    r.add_argument("--linger", default=os.environ.get("PERSONA_LINGER_S", "0") + "s", help="stay connected this long after the last action, e.g. 120s")
+    r.add_argument("--pix-timeout", default=os.environ.get("PERSONA_PIX_TIMEOUT_S", "0") + "s",
+                   help="after the last action, download at most this long until the exit can collect a PIX chunk, e.g. 25m")
     r.add_argument("--personas", type=Path, default=HERE / "personas.toml")
     g = sub.add_parser("gvpn-e2e", help="run a fleet spec on the gitops gvpn-e2e workflow (Proxmox), one gvpn-e2e-run per group")
     g.add_argument("spec", type=Path)
@@ -63,7 +64,7 @@ def main():
         duration = runtime.seconds(a.duration) if a.duration else None
         label = runtime.run(a.persona, personas[a.persona], duration=duration, seed=seed,
                             exit_policy=a.exit_policy, out=out, network=a.network,
-                            linger=runtime.seconds(a.linger))
+                            pix_timeout=runtime.seconds(a.pix_timeout))
     except KeyboardInterrupt:
         label = "INCONCLUSIVE"
     return {"PASS": 0, "FAIL": 1, "INCONCLUSIVE": 3}[label]
