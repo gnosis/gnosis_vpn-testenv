@@ -17,7 +17,7 @@ sut:
 # Where the test cases are. The first element of `command` is an executable of the repository (a path with a `/`) or a command of the guest
 testCase:
   repository: https://github.com/gnosis/gnosis_vpn-testenv.git
-  ref: feat/gvpn-e2e-operator-scenarios      # set it to main once this branch is merged
+  ref: main
   command: [nix, develop, -c, just, run-e2e]
 
 # OTLP/HTTP collector of the environment that forwards the metrics of its clients

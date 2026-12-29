@@ -16,5 +16,5 @@ spec:
       RUST_BACKTRACE: "1"
   testCases:                                # changes to test cases the scenario lists, without copying them
     - name: full-example
-      ref: feat/gvpn-e2e-operator-scenarios # branch, tag or commit of the test, instead of the test case's
+      ref: my-branch                        # branch, tag or commit of the test, instead of the test case's
   keepRunning: OnFailure                    # Never | OnFailure | Always. Default: Never
