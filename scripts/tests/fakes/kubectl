@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+#
+# Fake kubectl for the offline gvpn-e2e script suites. One run (e2e-fake-abc) with two executions.
+# FAKE_RUN_PHASES is a space-separated list: each `get` of the run's phase answers the next one, the last one repeats.
+# FAKE_NO_POD=<client> hides the pod of that client. Calls are appended to $FAKE_KUBECTL_LOG.
+# `logs -f` prints two timestamped lines and ends; FAKE_FOLLOW_FAIL=<text> makes it fail with no output for a pod whose name has the text, FAKE_FOLLOW_HANG=1 keeps it open.
+# FAKE_OLD_RUN=1 adds an older run of the scenario smoke.
+# FAKE_POD_PHASES is like FAKE_RUN_PHASES, per pod, for `get pod <pod> -o jsonpath` (default Succeeded).
+set -u
+echo "$*" >>"${FAKE_KUBECTL_LOG:-/dev/null}"
+args="$*"
+case "$args" in
+    *"create -f"*) echo "gnosisvpntestrun.hoprnet.org/e2e-fake-abc" ;;
+    *"get gnosisvpntestruns e2e-fake-abc -o jsonpath"*)
+        state="${BATS_TEST_TMPDIR:-/tmp}/fake-phase-count"
+        n=$(cat "$state" 2>/dev/null || echo 0)
+        read -ra phases <<<"${FAKE_RUN_PHASES:-Succeeded}"
+        i=$((n < ${#phases[@]} ? n : ${#phases[@]} - 1))
+        echo "$((n + 1))" >"$state"
+        echo "${phases[$i]}"
+        ;;
+    *"get gnosisvpntestruns e2e-fake-abc -o json"*)
+        echo '{"status":{"phase":"Failed","summary":{"total":2,"pass":1,"fail":1},"executions":[{"name":"e2e-fake-abc-0"},{"name":"e2e-fake-abc-1"}]}}'
+        ;;
+    *"get pod "*jsonpath*)
+        rest="${args#*get pod }"
+        pod="${rest%% *}"
+        state="${BATS_TEST_TMPDIR:-/tmp}/fake-pod-phase-count-${pod}"
+        n=$(cat "$state" 2>/dev/null || echo 0)
+        read -ra phases <<<"${FAKE_POD_PHASES:-Succeeded}"
+        i=$((n < ${#phases[@]} ? n : ${#phases[@]} - 1))
+        echo "$((n + 1))" >"$state"
+        echo "${phases[$i]}"
+        ;;
+    *" logs -f"*)
+        [ -z "${FAKE_FOLLOW_FAIL:-}" ] || [[ "$args" != *"$FAKE_FOLLOW_FAIL"* ]] || exit 1
+        printf '2026-01-01T00:00:01.000000000Z line 1\n2026-01-01T00:00:02.000000000Z line 2\n'
+        [ -z "${FAKE_FOLLOW_HANG:-}" ] || sleep 30
+        ;;
+    *"get pods"*)
+        client="${args#*vm.kubevirt.io/name=}"
+        client="${client%% *}"
+        [ "$client" = "${FAKE_NO_POD:-}" ] || echo "pod/virt-launcher-${client}-x1"
+        ;;
+    *"get gnosisvpnclients"*) echo '{"items":[{"metadata":{"name":"e2e-fake-abc-0"}},{"metadata":{"name":"other-0"}}]}' ;;
+    *"get events"*) printf 'LAST SEEN TYPE REASON OBJECT\n1m Normal Started gnosisvpnclient/e2e-fake-abc-0\n1m Normal Started other\n' ;;
+    *"get gnosisvpntestruns -o json"*)
+        old=""
+        [ -z "${FAKE_OLD_RUN:-}" ] || old='{"metadata":{"name":"e2e-fake-old","creationTimestamp":"2025-12-01T00:00:00Z"},"spec":{"scenarioName":"smoke"}},'
+        echo '{"items":['"$old"'{"metadata":{"name":"e2e-fake-abc","creationTimestamp":"2026-01-01T00:00:00Z"},"spec":{"scenarioName":"smoke"}}]}'
+        ;;
+    *"get gnosisvpntestruns"*) echo "kind: GnosisVPNTestRun" ;;
+    *" logs "*) echo "log of ${args#* logs }" ;;
+    *) echo "unexpected kubectl call: $args" >&2; exit 1 ;;
+esac

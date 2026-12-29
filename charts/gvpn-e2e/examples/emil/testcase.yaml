@@ -1,0 +1,12 @@
+# A test case of my own: change args to the persona under development. Apply the folder: kubectl apply -f charts/gvpn-e2e/examples/emil
+apiVersion: hoprnet.org/v1alpha1
+kind: GnosisVPNTestCase
+metadata:
+  name: emil-basic-quick-1
+  namespace: gvpn-e2e
+spec:
+  repository: https://github.com/gnosis/gnosis_vpn-testenv.git
+  ref: main                       # my branch
+  command: [nix, develop, -c, just, run-e2e]
+  args: [basic-quick, --pix-timeout, 25m]
+  timeoutSeconds: 3300

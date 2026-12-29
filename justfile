@@ -445,6 +445,30 @@ test-scripts:
 persona *args:
     python3 -m personas run {{ args }}
 
+# the test of the GnosisVPNTestCases (charts/gvpn-e2e), e.g. just run-e2e browser --duration 20m. The client refuses root, so the persona runs as its user
+[positional-arguments]
+run-e2e *args:
+    (cd e2e && npm ci --omit=dev --silent) || exit 3  # the machine could not prepare the test: INCONCLUSIVE, not a FAIL of the client
+    runuser -u "$GNOSISVPN_USER" -- env HOME="/home/$GNOSISVPN_USER" PATH="$PATH" TORRENT_WORK_DIR="/home/$GNOSISVPN_USER/torrent" python3 -m personas run --out "/home/$GNOSISVPN_USER/persona-out" "$@"
+
+# a shell in the guest of one client of the latest GnosisVPNTestRun of a scenario (through the guest agent, the VMs have no SSH), e.g. just debug release-gate, just debug release-gate 1
+# or just debug release-gate 0 "journalctl -u gnosisvpn -n 50". The execution is its number in the run (0 is the first).
+# The guest is only up while its machine runs: set spec.keepRunning to OnFailure (or Always) in the run to keep it after a failed test
+[positional-arguments]
+debug scenario execution="0" *command:
+    scripts/gvpn-e2e/debug.sh "$@"
+
+# create the GnosisVPNTestRun of a file, stream the console of its machines while it runs and write the logs of its pods, one file per pod, to logs/<run>/ (scripts/gvpn-e2e/testrun.sh); exit 0 if the run succeeded
+# e.g. just testrun, just testrun charts/gvpn-e2e/examples/testrun-release-gate.yaml, just testrun charts/gvpn-e2e/examples/emil/run/testrun.yaml my-logs. Needs kubectl on the staging cluster
+[positional-arguments]
+testrun file="charts/gvpn-e2e/examples/emil/run/testrun.yaml" folder="":
+    scripts/gvpn-e2e/testrun.sh "$@"
+
+# the logs of a run that already exists (the pods stay until the run is deleted), one file per pod, in logs/<run>/, e.g. just run-logs e2e-emil-j4qdg
+[positional-arguments]
+run-logs run folder="":
+    scripts/gvpn-e2e/logs.sh "$@"
+
 # run a fleet spec on gvpn-e2e (personas/README.md), e.g. just fleet personas/fleets/gvpn-e2e-downloader-1.toml --dry-run
 fleet spec *args:
     python3 -m personas gvpn-e2e {{ spec }} {{ args }}

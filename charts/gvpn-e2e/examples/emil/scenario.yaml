@@ -1,0 +1,10 @@
+apiVersion: hoprnet.org/v1alpha1
+kind: GnosisVPNTestScenario
+metadata:
+  name: emil
+  namespace: gvpn-e2e
+spec:
+  sut: piz-palu                   # the SUTs and environments are shared: list them with kubectl get gnosisvpnsut,gnosisvpntestenvironment
+  testCases:
+    - testCase: emil-basic-quick-1
+      environment: vm-default

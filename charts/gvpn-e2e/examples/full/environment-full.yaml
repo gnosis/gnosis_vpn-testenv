@@ -1,0 +1,27 @@
+# Every field of a GnosisVPNTestEnvironment: the VM a test runs on. All of them are optional
+apiVersion: hoprnet.org/v1alpha1
+kind: GnosisVPNTestEnvironment
+metadata:
+  name: full-example
+  namespace: gvpn-e2e
+spec:
+  vm:
+    cpuCores: 2                         # Default: 2
+    memory: 4Gi                         # Default: 4Gi
+    image: europe-west3-docker.pkg.dev/hoprassociation/docker-images/gnosis-vpn-client-vm:latest   # Default: the one of the operator configuration
+    nodeSelector:                       # all labels must match. Default: any node
+      cloud.google.com/gke-nodepool: blue
+    affinity:                           # any Kubernetes affinity, copied to the pod as is. Default: none
+      nodeAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+            - matchExpressions:
+                - { key: cloud.google.com/gke-nodepool, operator: In, values: [blue] }
+  ingressPorts:                         # open to anyone; everything else is closed. Default: none
+    - { protocol: UDP, port: 51820 }
+  telemetry:                            # forwards the metrics of the clients to an OTLP collector. Setting it turns it on. Default: off
+    endpoint: http://opentelemetry-kube-stack-hoprnet-collector.opentelemetry.svc.cluster.local:4318   # Default: the operator's otlp.endpoint
+    serviceName: gnosis_vpn             # Default: gnosis_vpn
+    interval: 15s                       # Default: 15s
+    labels:                             # more labels; the operator already sets the network, node, client, scenario, run, test case and environment
+      team: e2e

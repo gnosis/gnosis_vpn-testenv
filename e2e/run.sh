@@ -207,21 +207,25 @@ is_running() { ctl_json status | jq -e '.data.run_mode.type == "running"' >/dev/
 
 has_destinations() { ctl_json status | jq -e '.data.destinations | length > 0' >/dev/null 2>&1; }
 
-# Exits ranked as the app's Auto ranks them (gnosis_vpn-app src/utils/destinations.ts sortByGrade): routable and
-# graded, a free slot when measured, most bars (percent_of_best cut at 90/60/25), then id (the app: display name).
+# Exits as the app's Auto picks them (gnosis_vpn-app src/utils/destinations.ts bestExit). Client 1.5.2 and later: the daemon's own
+# order, best first, of the exits ready to connect that have a quality score (bars 80/60/40), with a free slot when measured.
+# Older clients have percent_of_best instead: most bars (cut at 90/60/25), then id.
 # Concurrent clients all landing on the same "best" exit is the load this test measures.
 ranked_exits() {
     ctl_json status | jq -c '
         [.data.destinations[]
-         | select(.route_health.state.type == "routable" and .route_health.percent_of_best != null)
+         | select((.route_health.state.type == "routable" or .route_health.state.type == "ready")
+                  and (.route_health.quality != null or .route_health.percent_of_best != null))
          | (.route_health.quick_probe
             | if . == null then null elif .type == "checked" then . elif .type == "checking" then .last else null end
            ) as $check
          | select($check == null or $check.load.slots.available > 0)
+         | .route_health.quality.score as $s
          | .route_health.percent_of_best as $p
-         | {id: .destination.id, percent_of_best: $p, slots: $check.load.slots,
-            bars: (if $p >= 90 then 4 elif $p >= 60 then 3 elif $p >= 25 then 2 else 1 end)}]
-        | sort_by(-.bars, .id)'
+         | {id: .destination.id, score: $s, percent_of_best: $p, slots: $check.load.slots,
+            bars: (if $s != null then (if $s >= 80 then 4 elif $s >= 60 then 3 elif $s >= 40 then 2 else 1 end)
+                   else (if $p >= 90 then 4 elif $p >= 60 then 3 elif $p >= 25 then 2 else 1 end) end)}]
+        | if all(.[]; .score == null) then sort_by(-.bars, .id) else . end'
 }
 has_best_exit() { ranked_exits | jq -e 'length > 0' >/dev/null 2>&1; }
 

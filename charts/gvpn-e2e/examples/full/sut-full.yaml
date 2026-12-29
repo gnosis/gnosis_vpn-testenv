@@ -1,0 +1,12 @@
+# Every field of a GnosisVPNSUT: the client under test. Only identityPoolName and version are required
+apiVersion: hoprnet.org/v1alpha1
+kind: GnosisVPNSUT
+metadata:
+  name: full-example
+  namespace: gvpn-e2e
+spec:
+  identityPoolName: piz-palu-prod       # identities and network of the clients
+  version: snapshot                     # snapshot | experimental | 1.3.0 | 1.5.1+commit.<sha>. A run can replace it
+  clientMemoryMax: 2G                   # memory limit of the service inside the guest. Default: no limit
+  envVars:                              # environment of the client service (max 64). A run can add to them. Default: none
+    RUST_LOG: debug

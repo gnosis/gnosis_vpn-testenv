@@ -1,0 +1,18 @@
+# The release gate of docs/release-gate.md: 1 downloader (a 1.37 GB image, so the client pays PIX deposits mid-transfer) and 20 basic users, 21 VMs with an identity each.
+# The operator starts them all at once: the launches every 30 s and the 2 host locations of personas/fleets/gvpn-e2e-release-gate.toml are not supported here yet
+apiVersion: hoprnet.org/v1alpha1
+kind: GnosisVPNTestScenario
+metadata:
+  name: release-gate
+  labels:
+    {{- include "gvpn-e2e.labels" . | nindent 4 }}
+spec:
+  sut: piz-palu
+  ttlSecondsAfterFinished: {{ .Values.ttlSecondsAfterFinished }}
+  testCases:
+    - testCase: downloader
+      environment: vm-default
+      count: 1
+    - testCase: basic
+      environment: vm-default
+      count: 20
