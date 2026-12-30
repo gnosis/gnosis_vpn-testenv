@@ -24,6 +24,7 @@ payers='' previous=''
 for arg in "$@"; do
     case "${arg}" in
     --keep-float | --out | --out=*) die "${arg%%=*} does not work in a VM that is deleted afterwards" ;;
+    --state-* | --identity* | --safe | --safe=* | --module | --module=*) die "${arg%%=*} is set in the VM, whose cleanup relies on it" ;;
     --payers=*) payers=${arg#*=} ;;
     esac
     [ "${previous}" != --payers ] || payers=${arg}
@@ -72,13 +73,21 @@ fi
 # After a clean drain only dust is left, less than the fee to withdraw it.
 drained() { jq -e '.phases.post_run.exit == 0' "$1results/summary.json" >/dev/null; }
 
-reports=()
+unpack() { sed -n "/^==CURVY-$2-BEGIN==/,/^==CURVY-$2-END==/{/^==/d;p}" "$1results/post_run.out" | base64 -d | tar xz -C "$1"; }
+
+reports=() clean=0
 for vm in "${results}"/*/vm-*/; do
+    ! drained "${vm}" || clean=$((clean + 1))
     out="${vm}results/post_run.out"
     [ -f "${out}" ] || continue
-    for part in RUNS STATE; do
+    for part in STATE RUNS; do
         grep -q "^==CURVY-${part}-END==" "${out}" || continue
-        sed -n "/^==CURVY-${part}-BEGIN==/,/^==CURVY-${part}-END==/{/^==/d;p}" "${out}" | base64 -d | tar xz -C "${vm}"
+        unpack "${vm}" "${part}" || {
+            echo "the ${part} archive in ${out} is damaged" >&2
+            # Half a report would stop the merge; without one it counts the VM as missing.
+            [ "${part}" != RUNS ] || rm -rf "${vm}runs"
+            continue
+        }
         [ "${part}" = RUNS ] || drained "${vm}" || echo "funds are left, get them with: CURVY_STRESS_NODE=50 CURVY_STRESS_STATE_DIR='${ROOT}/${vm}state' just curvy-stress drain" >&2
     done
     for report in "${vm}"runs/*/report.json; do
@@ -90,3 +99,7 @@ done
     exit 3
 }
 "${binary}/bin/curvy-stress" merge --machines "${vms}" --out "${results}" "${reports[@]}"
+[ "${clean}" -ge "${vms}" ] || {
+    echo "the deposits passed, but only ${clean} of ${vms} VMs withdrew everything, see ${results}" >&2
+    exit 4
+}

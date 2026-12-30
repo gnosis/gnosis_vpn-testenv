@@ -29,6 +29,7 @@ CURVY_STRESS_IDENTITY_PASSWORD="${IDENTITY_PASSWORD:-$(sops -d --extract "${PASS
 
 umask 077
 mkdir -p "${CURVY_STRESS_STATE_DIR}"
+CURVY_STRESS_STATE_DIR="$(cd "${CURVY_STRESS_STATE_DIR}" && pwd)" # the harness runs in another directory
 CURVY_STRESS_IDENTITY="$(mktemp)"
 trap 'rm -f "${CURVY_STRESS_IDENTITY}"' EXIT
 field identityFile | base64 -d >"${CURVY_STRESS_IDENTITY}"
@@ -39,8 +40,18 @@ if [ -s "${CURVY_STRESS_STATE_DIR}/salt" ]; then
 else
     # Made once and kept with the state: the two together own whatever is still in the pools.
     password="${CURVY_STRESS_STATE_DIR}/password"
-    [ -s "${password}" ] || head -c 32 /dev/urandom | base64 >"${password}"
+    if [ ! -e "${password}" ]; then
+        # `ln` never replaces a file, so of two first runs at once both use the password of the first.
+        fresh="$(mktemp "${password}.XXXXXX")"
+        head -c 32 /dev/urandom | base64 >"${fresh}"
+        ln "${fresh}" "${password}" 2>/dev/null || true
+        rm -f "${fresh}"
+    fi
     CURVY_STRESS_STATE_PASSWORD="$(cat "${password}")"
+    [ -n "${CURVY_STRESS_STATE_PASSWORD}" ] || {
+        echo "Error: ${password} is empty" >&2
+        exit 2
+    }
 fi
 export CURVY_STRESS_SAFE CURVY_STRESS_MODULE CURVY_STRESS_IDENTITY CURVY_STRESS_IDENTITY_PASSWORD CURVY_STRESS_STATE_PASSWORD
 

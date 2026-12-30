@@ -1,6 +1,6 @@
 #!/bin/bash
-# `post_run` of curvy-stress on gvpn-e2e, also after a failed or cut run: withdraw the rest, then print the reports
-# and, while funds are left, the sealed state as base64 tar.gz between markers (scripts/curvy-stress-remote.sh reads them).
+# `post_run` of curvy-stress on gvpn-e2e, also after a failed or cut run: withdraw the rest, then print, while
+# funds are left, the sealed state and then the reports, as base64 tar.gz between markers for scripts/curvy-stress-remote.sh.
 set -uo pipefail
 W=/root/curvy
 [ -s "$W/env" ] || {
@@ -28,9 +28,10 @@ if [ -e "$W/state/payer-000.redb" ]; then
     left=${left:-unknown}
 fi
 echo "$left"
-[ ! -d "$W/runs" ] || emit RUNS runs
+# The guest agent cuts long output at the end, so what owns the funds goes first.
 case "$rc $left" in
 "0 none" | "0 left in the pools: 0 wxHOPR"*) ;;
 *) emit STATE state ;;
 esac
+[ ! -d "$W/runs" ] || emit RUNS runs
 exit "$rc"

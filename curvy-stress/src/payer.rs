@@ -116,15 +116,15 @@ impl Payer {
     }
 
     async fn run_deposit(&mut self, amount: HoprBalance, deposit: &mut Deposit) -> anyhow::Result<()> {
-        // On disk before any money moves: a deposit missing from the book is never swept.
         self.book.last += 1;
         let number = self.book.last;
-        self.book.open.insert(number);
-        self.save_book()?;
-
         let (id, key) = self.owner(number)?;
         let data = self.pool.generate_deposit_data(&id).await?;
         let committed = self.pool.notify_deposit(id, *key.public(), amount)?;
+
+        // On disk before any money moves: a deposit missing from the book is never swept.
+        self.book.open.insert(number);
+        self.save_book()?;
         if let Err(error) = self.pool.deposit_funds_to(&id, key.public(), amount, data).await {
             if error.moved_no_funds() {
                 self.close(number)?;

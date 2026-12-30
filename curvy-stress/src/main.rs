@@ -7,10 +7,7 @@ mod report;
 use std::{
     path::PathBuf,
     process::ExitCode,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::Arc,
     time::{Duration, Instant, SystemTime},
 };
 
@@ -32,7 +29,7 @@ use hopr_chain_connector::{
 };
 use payer::{Payer, Setup, state_file};
 use report::{Report, Row};
-use tokio::sync::{Mutex, mpsc};
+use tokio::sync::{Mutex, mpsc, watch};
 
 #[derive(Parser)]
 struct Cli {
@@ -146,7 +143,7 @@ fn schedule(args: &RunArgs) -> Vec<Duration> {
     }
 }
 
-/// Exits 0 PASS, 1 FAIL, 2 cannot run, 3 INCONCLUSIVE, like the release gate.
+/// Exits 0 PASS, 1 FAIL, 2 cannot run, 3 INCONCLUSIVE, like the release gate, and 4 PASS with a failed withdrawal.
 #[tokio::main]
 async fn main() -> ExitCode {
     tracing_subscriber::fmt()
@@ -167,7 +164,8 @@ async fn execute(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Run(args) => run(&connect(&args.node).await?, &args).await,
         Command::Merge { machines, out, reports } => {
             let reports = reports.iter().map(|path| Report::read(path)).collect::<anyhow::Result<Vec<_>>>()?;
-            finish(&Report::merge(reports, machines)?, &out)
+            // The launcher knows better which funds are left: a VM drains again after its report.
+            finish(&Report::merge(reports, machines)?, &out, false)
         }
         Command::Drain(node) => {
             let setup = connect(&node).await?;
@@ -226,9 +224,9 @@ async fn run(setup: &Setup, args: &RunArgs) -> anyhow::Result<ExitCode> {
     if let Some(start_at) = args.start_at {
         ensure!(until(*start_at) > *args.settle, "--start-at {start_at} leaves no time to shield and settle");
     }
+    let quota = due.len().div_ceil(args.payers);
     // One more than the payer's share, which pays for withdrawing the rest.
-    let per_payer = due.len().div_ceil(args.payers) + 1;
-    let float = (args.amount + args.fee_allowance) * per_payer as u64;
+    let float = (args.amount + args.fee_allowance) * (quota + 1) as u64;
 
     let mut payers = Vec::with_capacity(args.payers);
     for index in 0..args.payers {
@@ -265,6 +263,8 @@ async fn run(setup: &Setup, args: &RunArgs) -> anyhow::Result<ExitCode> {
         rows: Vec::new(),
     };
     let out = args.out.join(format!("{}-{}", report.started.replace(':', ""), report.shape));
+    // Before any money moves, so that an unwritable directory stops the run here.
+    write_report(&report, &out)?;
 
     let shields = join_all(payers.iter().map(|payer| async move {
         let started = Instant::now();
@@ -295,14 +295,14 @@ async fn run(setup: &Setup, args: &RunArgs) -> anyhow::Result<ExitCode> {
     };
     if !stopped {
         report.load_started_unix_s = Some(SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?.as_secs_f64());
-        let stop = Arc::new(AtomicBool::new(false));
-        let load = load(idle, &due, args, stop.clone());
+        let stop = watch::Sender::new(false);
+        let load = load(idle, &due, quota, args, stop.clone());
         tokio::pin!(load);
         report.rows = tokio::select! {
             rows = &mut load => rows,
             _ = &mut interrupted => {
                 tracing::warn!("interrupted: no new deposits, waiting for the open ones, then withdrawing");
-                stop.store(true, Ordering::Relaxed);
+                stop.send_replace(true);
                 load.await
             }
         };
@@ -310,7 +310,9 @@ async fn run(setup: &Setup, args: &RunArgs) -> anyhow::Result<ExitCode> {
     if matches!(args.shape, Shape::Ramp) && report.rows.iter().any(|row| row.error.is_some()) {
         report.scheduled = report.rows.len();
     }
-    write_report(&report, &out)?;
+    if let Err(error) = write_report(&report, &out) {
+        tracing::error!("the report before the withdrawal was not written: {error:#}");
+    }
 
     let mut payers = payers
         .into_iter()
@@ -330,18 +332,19 @@ async fn run(setup: &Setup, args: &RunArgs) -> anyhow::Result<ExitCode> {
     let (safe_after, gas_after) = balances(setup).await?;
     report.safe_after_wxhopr = Some(safe_after.to_string());
     report.gas_xdai = Some((gas_before - gas_after).to_string());
-    finish(&report, &out)
+    finish(&report, &out, !report.drain_errors.is_empty())
 }
 
 fn until(moment: SystemTime) -> Duration {
     moment.duration_since(SystemTime::now()).unwrap_or_default()
 }
 
-fn finish(report: &Report, out: &std::path::Path) -> anyhow::Result<ExitCode> {
+fn finish(report: &Report, out: &std::path::Path, undrained: bool) -> anyhow::Result<ExitCode> {
     write_report(report, out)?;
     let (verdict, reasons) = report.verdict();
     println!("{verdict} {}\n{}", reasons.join("; "), out.join("report.md").display());
     Ok(match verdict {
+        "PASS" if undrained => 4,
         "PASS" => 0,
         "FAIL" => 1,
         _ => 3,
@@ -350,21 +353,36 @@ fn finish(report: &Report, out: &std::path::Path) -> anyhow::Result<ExitCode> {
 }
 
 /// Starts each deposit when it is due, on the payer that has been idle longest, and collects them all.
-async fn load(idle: Vec<Arc<Mutex<Payer>>>, due: &[Duration], args: &RunArgs, stop: Arc<AtomicBool>) -> Vec<Row> {
+/// No payer gets more than `quota`, which is what its float pays for.
+async fn load(
+    idle: Vec<Arc<Mutex<Payer>>>,
+    due: &[Duration],
+    quota: usize,
+    args: &RunArgs,
+    stop: watch::Sender<bool>,
+) -> Vec<Row> {
     if idle.is_empty() {
         return Vec::new();
     }
+    let affordable = idle.len() * quota;
     let (release, mut waiting) = mpsc::unbounded_channel();
     for payer in idle {
-        let _ = release.send(payer);
+        let _ = release.send((payer, quota));
     }
+    let mut stopped = stop.subscribe();
     let load_start = Instant::now();
     let running = FuturesUnordered::new();
-    for offset in due {
+    for offset in due.iter().take(affordable) {
         let due_at = load_start + *offset;
-        tokio::time::sleep_until(due_at.into()).await;
-        let payer = waiting.recv().await.expect("`release` is still held here");
-        if stop.load(Ordering::Relaxed) {
+        let next = async {
+            tokio::time::sleep_until(due_at.into()).await;
+            waiting.recv().await.expect("`release` is still held here")
+        };
+        let (payer, quota) = tokio::select! {
+            _ = stopped.wait_for(|stop| *stop) => break,
+            next = next => next,
+        };
+        if *stop.borrow() {
             break;
         }
         let (release, stop, amount) = (release.clone(), stop.clone(), args.amount);
@@ -379,9 +397,13 @@ async fn load(idle: Vec<Arc<Mutex<Payer>>>, due: &[Duration], args: &RunArgs, st
             };
             if let Some(error) = &row.error {
                 tracing::warn!(payer = row.payer, %error, "deposit failed");
-                stop.fetch_or(stop_on_failure, Ordering::Relaxed);
+                if stop_on_failure {
+                    stop.send_replace(true);
+                }
             }
-            let _ = release.send(payer);
+            if quota > 1 {
+                let _ = release.send((payer, quota - 1));
+            }
             row
         }));
     }

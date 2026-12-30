@@ -186,8 +186,11 @@ impl Report {
         }
         (merged.rows, merged.shields_s) = (Vec::new(), Vec::new());
         // The machines share the Safe: it is fullest before the first shield and after the last withdrawal.
-        let (mut before, mut after) = (HoprBalance::zero(), None::<HoprBalance>);
-        let (mut gas, mut left) = (XDaiBalance::zero(), HoprBalance::zero());
+        let mut before = HoprBalance::zero();
+        // A sum without one of the machines would read as the whole, so it is then unknown.
+        let complete = found >= machines;
+        let mut after = complete.then(HoprBalance::zero);
+        let (mut gas, mut left) = (complete.then(XDaiBalance::zero), complete.then(HoprBalance::zero));
         for (machine, report) in std::iter::once(first).chain(reports).enumerate() {
             let shift = report.load_started_unix_s.zip(origin).map_or(0.0, |(start, origin)| start - origin);
             merged.rows.extend(report.rows.into_iter().map(|row| Row {
@@ -203,22 +206,20 @@ impl Report {
             merged.setup_errors.extend(report.setup_errors.iter().map(|error| format!("machine {machine}: {error}")));
             merged.drain_errors.extend(report.drain_errors.iter().map(|error| format!("machine {machine}: {error}")));
             before = before.max(report.safe_before_wxhopr.parse()?);
-            if let Some(safe) = report.safe_after_wxhopr {
-                after = after.max(Some(safe.parse()?));
-            }
-            if let Some(amount) = report.gas_xdai {
-                gas += amount.parse::<XDaiBalance>()?;
-            }
-            if let Some(amount) = report.left_in_pools_wxhopr {
-                left += amount.parse::<HoprBalance>()?;
-            }
+            let safe = report.safe_after_wxhopr.map(|safe| safe.parse()).transpose()?;
+            after = after.zip(safe).map(|(after, safe)| after.max(safe));
+            let amount = report.gas_xdai.map(|amount| amount.parse::<XDaiBalance>()).transpose()?;
+            gas = gas.zip(amount).map(|(gas, amount)| gas + amount);
+            let amount = report.left_in_pools_wxhopr.map(|amount| amount.parse::<HoprBalance>()).transpose()?;
+            left = left.zip(amount).map(|(left, amount)| left + amount);
         }
         if found < machines {
             merged.setup_errors.push(format!("{} of {machines} machines returned no report", machines - found));
         }
         merged.safe_before_wxhopr = before.to_string();
         merged.safe_after_wxhopr = after.map(|after| after.to_string());
-        (merged.gas_xdai, merged.left_in_pools_wxhopr) = (Some(gas.to_string()), Some(left.to_string()));
+        merged.gas_xdai = gas.map(|gas| gas.to_string());
+        merged.left_in_pools_wxhopr = left.map(|left| left.to_string());
         Ok(merged)
     }
 
@@ -460,7 +461,14 @@ mod tests {
         assert_eq!(merged.rows.iter().map(|row| (row.payer, row.due_s)).collect::<Vec<_>>(), [(0, 5.0), (1, 0.0)]);
         assert_eq!(merged.net_cost().as_deref(), Some("0.5 wxHOPR"));
         assert_eq!(merged.gas_xdai.as_deref(), Some("0.2 xDai"));
-        assert_eq!(Report::merge(reports, 3).unwrap().verdict().0, "INCONCLUSIVE");
+        assert_eq!(merged.left_in_pools_wxhopr, None, "no machine measured it");
+
+        let unmeasured = |report: &Report| (report.net_cost(), report.gas_xdai.clone()) == (None, None);
+        let missing = Report::merge(reports.clone(), 3).unwrap();
+        assert_eq!(missing.verdict().0, "INCONCLUSIVE");
+        assert!(unmeasured(&missing));
+        let interrupted = Report { safe_after_wxhopr: None, gas_xdai: None, ..reports[0].clone() };
+        assert!(unmeasured(&Report::merge(vec![interrupted, reports[1].clone()], 2).unwrap()));
     }
 
     #[test]

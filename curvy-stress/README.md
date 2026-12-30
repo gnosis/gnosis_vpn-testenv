@@ -79,7 +79,9 @@ just curvy-stress drain
   next run.
 - Ctrl-C stops new deposits, waits for the open ones, then withdraws. After a
   crash, run `drain`.
-- Exit code: 0 PASS, 1 FAIL, 2 cannot run, 3 INCONCLUSIVE.
+- Exit code: 0 PASS, 1 FAIL, 2 cannot run, 3 INCONCLUSIVE, 4 PASS but the
+  withdrawal at the end failed: funds are left, run `drain`. The remote run uses
+  the same codes.
 
 ## Report
 
