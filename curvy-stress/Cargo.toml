@@ -1,0 +1,26 @@
+[package]
+name = "curvy-stress"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+publish = false
+
+[dependencies]
+anyhow = "1"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+clap = { version = "4", features = ["derive", "env"] }
+futures = "0.3"
+hopr-api = { version = "8", features = ["node", "types-chain", "types-curvy", "types-internal", "types-keypair"] }
+hopr-chain-connector = { version = "0.39", features = ["runtime-tokio"] }
+# `testing` for `PixNode`, the chain-only node a pool can be built on.
+hopr-strategy = { version = "15", default-features = false, features = ["runtime-tokio", "strategy-pix-curvy", "testing"] }
+humantime = "2"
+reqwest = { version = "0.13", default-features = false, features = ["gzip", "rustls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[profile.dev.package."*"]
+opt-level = 2

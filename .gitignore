@@ -23,3 +23,7 @@ __pycache__/
 # persona and fleet runs
 persona-runs/
 fleet-runs/
+
+# Curvy stress: reports, and pool state that owns funds
+curvy-runs/
+curvy-state/
